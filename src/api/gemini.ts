@@ -25,7 +25,7 @@ export interface InsightRequest {
 }
 
 /** Half-hourly detail for up to a day of data, daily totals for anything longer, to keep the prompt small. */
-const describeSlots = (slots: PricedSlot[]): string => {
+export const describeSlots = (slots: PricedSlot[]): string => {
   if (slots.length <= 48) {
     return slots
       .map(s => {
