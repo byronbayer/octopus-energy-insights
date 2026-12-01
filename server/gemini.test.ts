@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PricedSlot } from '../domain/types';
-import { describeSlots } from './gemini';
+import { describe, expect, it } from 'vitest';
+import type { PricedSlot } from '../src/domain/types';
+import { analyzeConsumption, describeSlots } from './gemini';
 
 const HALF_HOUR = 30 * 60 * 1000;
 
@@ -14,11 +14,6 @@ const slot = (startAt: string, kwh: number, cost: number, unitRate: number | nul
 
 const slotsFrom = (startMs: number, count: number, kwh: number, cost: number, unitRate: number | null) =>
   Array.from({ length: count }, (_, i) => slot(new Date(startMs + i * HALF_HOUR).toISOString(), kwh, cost, unitRate));
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.resetModules();
-});
 
 describe('describeSlots', () => {
   it('lists one line per slot for up to 48 slots', () => {
@@ -53,18 +48,13 @@ describe('describeSlots', () => {
 });
 
 describe('analyzeConsumption', () => {
-  it('rejects with a clear message when GEMINI_API_KEY is not set', async () => {
-    vi.stubEnv('GEMINI_API_KEY', '');
-    vi.resetModules();
-    const { analyzeConsumption, isGeminiConfigured } = await import('./gemini');
-
-    expect(isGeminiConfigured()).toBe(false);
+  it('rejects with a clear message when no Gemini API key is given', async () => {
     await expect(
-      analyzeConsumption({
+      analyzeConsumption('', {
         slots: [slot('2026-11-30T10:00:00Z', 1, 20, 20)],
         energyType: 'electricity',
         periodLabel: 'today',
       }),
-    ).rejects.toThrow('GEMINI_API_KEY');
+    ).rejects.toThrow('No Gemini API key');
   });
 });

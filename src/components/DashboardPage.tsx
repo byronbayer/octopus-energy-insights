@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { isGeminiConfigured } from '../api/gemini';
-import type { EnergyType, GasUnit, OctopusCredentials, PeriodSpec } from '../domain/types';
-import { energyQueryKey, useAccount, useEnergyData, useInsights } from '../hooks/queries';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError, startSync, type ServerStatus } from '../api/client';
+import type { EnergyType, GasUnit, PeriodSpec } from '../domain/types';
+import { STATUS_KEY, energyQueryKey, useAccount, useEnergyData, useInsights } from '../hooks/queries';
 import { useStoredState } from '../hooks/useStoredState';
 import { describePeriod } from '../ui/format';
 import { Icons } from '../ui/icons';
@@ -12,25 +13,50 @@ import Notice from './Notice';
 import PeriodSelector from './PeriodSelector';
 
 interface DashboardPageProps {
-  credentials: OctopusCredentials;
+  status: ServerStatus;
+  onOpenSettings: () => void;
   onSignOut: () => void;
 }
 
-const DashboardPage: React.FC<DashboardPageProps> = ({ credentials, onSignOut }) => {
+const Spinner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="bg-white p-20 rounded-3xl border border-slate-100 flex items-center justify-center text-slate-500 font-medium">
+    <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
+    {children}
+  </div>
+);
+
+const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, onSignOut }) => {
+  const queryClient = useQueryClient();
   const [period, setPeriod] = useState<PeriodSpec>({ kind: 'latest', timeframe: '24h' });
   const [energyType, setEnergyType] = useState<EnergyType>('electricity');
   const [gasUnit, setGasUnit] = useStoredState<GasUnit>('octopus_insights_gas_unit', 'm3');
 
-  const accountQuery = useAccount(credentials);
+  const { sync } = status;
+  const syncedAt = sync.lastRun?.finishedAt ?? null;
+  // Until one sync has worked, an empty result means "not downloaded yet", not "no data".
+  const neverSynced = sync.lastRun?.ok !== true;
+
+  const syncMutation = useMutation({
+    mutationFn: startSync,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: STATUS_KEY }),
+  });
+
+  const accountQuery = useAccount(syncedAt, true);
   const account = accountQuery.data;
-  const energyQuery = useEnergyData(credentials.apiKey, account, energyType, period, gasUnit);
+  // The server answers 409 until the first sync has stored the account.
+  const accountNotSynced = accountQuery.error instanceof ApiError && accountQuery.error.status === 409;
+  const energyQuery = useEnergyData(account?.number, syncedAt, energyType, period, gasUnit);
   const energy = energyQuery.data;
   const periodLabel = describePeriod(period, energy?.range ?? null);
+  const energyKey = energyQueryKey(account?.number, syncedAt, energyType, period, gasUnit);
   const insightsQuery = useInsights(
-    energyQueryKey(account?.number, energyType, period, gasUnit),
+    status.geminiConfigured,
+    energyKey,
     energy,
     energyQuery.dataUpdatedAt,
     energyType,
+    gasUnit,
+    period,
     periodLabel,
   );
 
@@ -43,29 +69,52 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ credentials, onSignOut })
     ? [...new Set(energy.points.map(p => p.address))].join(' | ')
     : account?.properties[0]?.address;
 
+  const downloading = sync.running && neverSynced;
+
   return (
     <div className="min-h-screen bg-slate-50 pb-12">
       <NavBar
-        accountNumber={account?.number}
-        refreshing={energyQuery.isFetching || accountQuery.isFetching}
-        onRefresh={refresh}
+        accountNumber={status.accountNumber ?? account?.number}
+        sync={sync}
+        onSync={() => syncMutation.mutate()}
+        onSettings={onOpenSettings}
         onSignOut={onSignOut}
       />
 
       <main className="max-w-7xl mx-auto px-6">
-        {accountQuery.isError && (
-          <Notice tone="error" title="Couldn't connect to Octopus">
-            <p>{accountQuery.error.message}</p>
-            <p>Check your API key, or sign out and connect again.</p>
+        {sync.running && (
+          <Notice tone="info" title="Syncing with Octopus">
+            <p>{sync.progress ?? 'Working...'}</p>
           </Notice>
         )}
 
-        {accountQuery.isPending && (
-          <div className="flex items-center justify-center py-24 text-slate-500 font-medium">
-            <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
-            Finding your account...
-          </div>
+        {!sync.running && sync.lastRun && !sync.lastRun.ok && (
+          <Notice tone="error" title="The last sync failed">
+            <p>{sync.lastRun.message ?? 'No details were recorded.'}</p>
+          </Notice>
         )}
+
+        {!sync.running && sync.lastRun?.ok && sync.lastRun.message && (
+          <Notice tone="warning" title="The last sync finished with problems">
+            <p>{sync.lastRun.message}</p>
+          </Notice>
+        )}
+
+        {syncMutation.isError && (
+          <Notice tone="error" title="Couldn't start a sync">
+            <p>{syncMutation.error.message}</p>
+          </Notice>
+        )}
+
+        {accountQuery.isError && !accountNotSynced && (
+          <Notice tone="error" title="Couldn't load your account">
+            <p>{accountQuery.error.message}</p>
+          </Notice>
+        )}
+
+        {accountQuery.isPending && <Spinner>Loading your account...</Spinner>}
+
+        {accountNotSynced && <Spinner>{downloading ? 'Downloading your history…' : 'Waiting for the first sync...'}</Spinner>}
 
         {account && (
           <>
@@ -106,10 +155,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ credentials, onSignOut })
             )}
 
             {energyQuery.isPending && !energyQuery.isError ? (
-              <div className="bg-white p-20 rounded-3xl border border-slate-100 flex items-center justify-center text-slate-500 font-medium">
-                <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
-                Loading readings and tariffs...
-              </div>
+              <Spinner>Loading readings and tariffs...</Spinner>
+            ) : energy && energy.slots.length === 0 && downloading ? (
+              <Spinner>Downloading your history…</Spinner>
             ) : (
               energy && (
                 <Dashboard
@@ -119,7 +167,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ credentials, onSignOut })
                   timeframe={period.kind === 'latest' ? period.timeframe : 'custom'}
                   periodLabel={periodLabel}
                   insights={{
-                    enabled: isGeminiConfigured(),
+                    enabled: status.geminiConfigured,
                     loading: insightsQuery.isFetching,
                     data: insightsQuery.data,
                     error: insightsQuery.error?.message,

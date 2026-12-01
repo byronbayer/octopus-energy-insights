@@ -1,0 +1,75 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export type Db = DatabaseSync;
+
+/** Each entry upgrades the schema by one version. Never edit an entry that has shipped; add a new one. */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE readings (
+    point_id TEXT NOT NULL,
+    meter_serial TEXT NOT NULL,
+    fuel TEXT NOT NULL,
+    start_at INTEGER NOT NULL,
+    end_at INTEGER NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (point_id, meter_serial, start_at)
+  );
+  CREATE INDEX readings_by_point_time ON readings (point_id, start_at);
+
+  CREATE TABLE rates (
+    tariff_code TEXT NOT NULL,
+    rate_type TEXT NOT NULL,
+    valid_from INTEGER NOT NULL,
+    valid_to INTEGER,
+    value REAL NOT NULL,
+    payment_method TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (tariff_code, rate_type, valid_from, payment_method)
+  );
+
+  CREATE TABLE sync_state (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+  );
+
+  CREATE TABLE sync_runs (
+    id INTEGER PRIMARY KEY,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    ok INTEGER NOT NULL DEFAULT 0,
+    message TEXT
+  );
+  `,
+];
+
+const migrate = (db: Db): void => {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  for (let version = row.user_version; version < MIGRATIONS.length; version++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(MIGRATIONS[version]);
+      db.exec(`PRAGMA user_version = ${version + 1}`);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+};
+
+/** Opens (creating if needed) the SQLite database and brings its schema up to date. */
+export const openDb = (file: string): Db => {
+  if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA synchronous = NORMAL');
+  migrate(db);
+  return db;
+};

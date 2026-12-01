@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readings, supplyPoint } from '../domain/testData';
+import { readings, supplyPoint } from '../src/domain/testData';
 import { clearOctopusSession, fetchAccount, fetchReadings, fetchTariffRates } from './octopus';
 
 const json = (body: unknown, status = 200) =>

@@ -26,8 +26,7 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
   if (!state.enabled) {
     body = (
       <p className="text-slate-400">
-        Add <code className="text-pink-300">GEMINI_API_KEY</code> to <code className="text-pink-300">.env.local</code> and
-        restart the dev server to get AI insights.
+        Add a Gemini API key in Settings to get AI insights.
       </p>
     );
   } else if (state.loading) {

@@ -1,6 +1,6 @@
-import { makeTariffRates } from '../domain/pricing';
-import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../domain/supplyPoints';
-import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../domain/types';
+import { makeTariffRates } from '../src/domain/pricing';
+import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
+import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
 
 const GRAPHQL_URL = 'https://api.octopus.energy/v1/graphql/';
 const REST_URL = 'https://api.octopus.energy/v1';

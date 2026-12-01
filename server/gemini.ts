@@ -1,19 +1,18 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { summarise } from '../domain/slots';
-import type { EnergyInsight, EnergyType, PricedSlot } from '../domain/types';
+import { summarise } from '../src/domain/slots';
+import type { EnergyInsight, EnergyType, PricedSlot } from '../src/domain/types';
 
 const GEMINI_MODEL = 'gemini-3-flash-preview';
 
-const apiKey: string | undefined = import.meta.env.GEMINI_API_KEY || undefined;
-let client: GoogleGenAI | null = null;
+const clients = new Map<string, GoogleGenAI>();
 
-export const isGeminiConfigured = (): boolean => Boolean(apiKey);
-
-const getClient = (): GoogleGenAI => {
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not set. Add it to .env.local and restart the dev server.');
+const getClient = (apiKey: string): GoogleGenAI => {
+  if (!apiKey) throw new Error('No Gemini API key is set. Add one in Settings.');
+  let client = clients.get(apiKey);
+  if (!client) {
+    client = new GoogleGenAI({ apiKey });
+    clients.set(apiKey, client);
   }
-  client ??= new GoogleGenAI({ apiKey });
   return client;
 };
 
@@ -49,7 +48,10 @@ export const describeSlots = (slots: PricedSlot[]): string => {
     .join('\n');
 };
 
-export const analyzeConsumption = async ({ slots, energyType, periodLabel }: InsightRequest): Promise<EnergyInsight> => {
+export const analyzeConsumption = async (
+  apiKey: string,
+  { slots, energyType, periodLabel }: InsightRequest,
+): Promise<EnergyInsight> => {
   const summary = summarise(slots);
 
   const prompt = `
@@ -72,7 +74,7 @@ export const analyzeConsumption = async ({ slots, energyType, periodLabel }: Ins
     4. Estimate potential monthly savings in GBP if they implement your top recommendation.
   `;
 
-  const response = await getClient().models.generateContent({
+  const response = await getClient(apiKey).models.generateContent({
     model: GEMINI_MODEL,
     contents: prompt,
     config: {

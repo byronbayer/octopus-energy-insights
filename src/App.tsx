@@ -1,27 +1,92 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { clearOctopusSession } from './api/octopus';
+import { logout, setSignedOutHandler } from './api/client';
 import DashboardPage from './components/DashboardPage';
-import SetupView from './components/SetupView';
-import type { OctopusCredentials } from './domain/types';
-import { useStoredState } from './hooks/useStoredState';
+import LoginView from './components/LoginView';
+import Notice from './components/Notice';
+import SettingsView from './components/SettingsView';
+import { SESSION_KEY, STATUS_KEY, useSession, useStatus } from './hooks/queries';
 
-const CREDENTIALS_KEY = 'octopus_insights_creds';
+const FullPageSpinner: React.FC<{ label: string }> = ({ label }) => (
+  <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-500 font-medium">
+    <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
+    {label}
+  </div>
+);
 
 const App: React.FC = () => {
   const queryClient = useQueryClient();
-  const [credentials, setCredentials] = useStoredState<OctopusCredentials | null>(CREDENTIALS_KEY, null);
+  const [showSettings, setShowSettings] = useState(false);
+  const session = useSession();
+  const authenticated = session.data?.authenticated === true;
+  const status = useStatus(authenticated);
 
-  const signOut = useCallback(() => {
-    clearOctopusSession();
+  /** Forgets everything fetched while signed in, then shows the login screen. */
+  const showLogin = useCallback(() => {
     queryClient.clear();
-    setCredentials(null);
-  }, [queryClient, setCredentials]);
+    queryClient.setQueryData(SESSION_KEY, { authenticated: false });
+    setShowSettings(false);
+  }, [queryClient]);
 
-  if (!credentials) return <SetupView onComplete={setCredentials} />;
+  // Any request the server answers with 401 (for example after the password changed) lands here.
+  useEffect(() => {
+    setSignedOutHandler(showLogin);
+  }, [showLogin]);
 
-  // Keyed on the API key so nothing from a previous session's component state survives a new sign-in.
-  return <DashboardPage key={credentials.apiKey} credentials={credentials} onSignOut={signOut} />;
+  const signOut = useCallback(async () => {
+    await logout().catch(() => undefined);
+    showLogin();
+  }, [showLogin]);
+
+  if (session.isPending) return <FullPageSpinner label="Loading..." />;
+
+  if (session.isError) {
+    return (
+      <div className="max-w-xl mx-auto pt-16 px-6">
+        <Notice tone="error" title="Couldn't reach the server">
+          <p>{session.error.message}</p>
+        </Notice>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <LoginView
+        onSignedIn={() => {
+          queryClient.setQueryData(SESSION_KEY, { authenticated: true });
+          queryClient.invalidateQueries({ queryKey: STATUS_KEY });
+        }}
+      />
+    );
+  }
+
+  if (status.isPending) return <FullPageSpinner label="Loading..." />;
+
+  if (status.isError) {
+    return (
+      <div className="max-w-xl mx-auto pt-16 px-6">
+        <Notice tone="error" title="Couldn't load the app's status">
+          <p>{status.error.message}</p>
+        </Notice>
+      </div>
+    );
+  }
+
+  if (!status.data.configured || showSettings) {
+    return (
+      <SettingsView
+        status={status.data}
+        onSaved={saved => {
+          queryClient.setQueryData(STATUS_KEY, saved);
+          setShowSettings(false);
+        }}
+        onCancel={status.data.configured ? () => setShowSettings(false) : undefined}
+      />
+    );
+  }
+
+  return <DashboardPage status={status.data} onOpenSettings={() => setShowSettings(true)} onSignOut={signOut} />;
 };
 
 export default App;

@@ -40,7 +40,7 @@ describe('Dashboard', () => {
     expect(html).toContain('Raw Readings');
     expect(html).toContain('—'); // unknown unit rate
     expect(html).toContain('E-1R-AGILE-24-10-01-C');
-    expect(html).toContain('GEMINI_API_KEY');
+    expect(html).toContain('Add a Gemini API key in Settings');
   });
 
   it('renders the empty state when there are no readings', () => {

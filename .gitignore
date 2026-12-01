@@ -26,6 +26,10 @@ dist-ssr
 # Env files
 .env
 .env.*
+!.env.example
 
 # AI Studio prompt history (contains API keys)
 migrated_prompt_history/
+
+# Self-hosted data (the SQLite database)
+data/
