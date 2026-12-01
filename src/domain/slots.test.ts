@@ -85,6 +85,14 @@ describe('summarise', () => {
     expect(summary).toEqual({ totalKwh: 4, totalCost: 100, averageRate: 25, peakKwh: 3 });
   });
 
+  it('leaves half hours with no known rate out of the average rate', () => {
+    const summary = summarise([
+      { startAt: '', endAt: '', kwh: 1, cost: 20, unitRate: 20 },
+      { startAt: '', endAt: '', kwh: 1, cost: 0, unitRate: null },
+    ]);
+    expect(summary.averageRate).toBe(20);
+  });
+
   it('copes with no data', () => {
     expect(summarise([])).toEqual({ totalKwh: 0, totalCost: 0, averageRate: 0, peakKwh: 0 });
   });

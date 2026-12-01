@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { Icons } from '../ui/icons';
-import { OctopusCredentials } from '../types';
+import type { OctopusCredentials } from '../domain/types';
 
 interface SetupViewProps {
   onComplete: (creds: OctopusCredentials) => void;

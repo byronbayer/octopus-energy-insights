@@ -1,27 +1,28 @@
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import 'react-datepicker/dist/react-datepicker.css';
 import './index.css';
 import App from './App';
 
-// Suppress Recharts defaultProps deprecation warnings from React 18/19
+// Recharts 2 still uses defaultProps, which React 18.3 warns about on every render.
 const originalError = console.error;
-console.error = (...args: any[]) => {
-  if (typeof args[0] === 'string' && args[0].includes('Support for defaultProps will be removed')) {
-    return;
-  }
+console.error = (...args: unknown[]) => {
+  if (typeof args[0] === 'string' && args[0].includes('Support for defaultProps will be removed')) return;
   originalError(...args);
 };
 
-const rootElement = document.getElementById('root');
-if (!rootElement) {
-  throw new Error("Could not find root element to mount to");
-}
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { refetchOnWindowFocus: false } },
+});
 
-const root = ReactDOM.createRoot(rootElement);
-root.render(
+const rootElement = document.getElementById('root');
+if (!rootElement) throw new Error('Could not find root element to mount to');
+
+ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <App />
-  </React.StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  </React.StrictMode>,
 );

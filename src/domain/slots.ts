@@ -76,13 +76,16 @@ export const buildPricedSlots = (
 export const summarise = (slots: PricedSlot[]): EnergySummary => {
   let totalKwh = 0;
   let totalCost = 0;
+  let pricedKwh = 0;
   let peakKwh = 0;
   for (const s of slots) {
     totalKwh += s.kwh;
     totalCost += s.cost;
+    if (s.unitRate !== null) pricedKwh += s.kwh;
     peakKwh = Math.max(peakKwh, s.kwh);
   }
-  return { totalKwh, totalCost, averageRate: totalKwh > 0 ? totalCost / totalKwh : 0, peakKwh };
+  // Half hours with no known rate would otherwise count as free and drag the average down.
+  return { totalKwh, totalCost, averageRate: pricedKwh > 0 ? totalCost / pricedKwh : 0, peakKwh };
 };
 
 export const toChartData = (slots: PricedSlot[]): ChartData[] =>

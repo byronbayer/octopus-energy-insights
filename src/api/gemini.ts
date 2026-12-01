@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { ConsumptionPoint, EnergyInsight, TimeFrame } from '../types';
+import { summarise } from '../domain/slots';
+import type { EnergyInsight, EnergyType, PricedSlot } from '../domain/types';
 
 const GEMINI_MODEL = 'gemini-3-flash-preview';
 
@@ -16,41 +17,52 @@ const getClient = (): GoogleGenAI => {
   return client;
 };
 
-export const analyzeConsumption = async (data: ConsumptionPoint[], timeframe: TimeFrame): Promise<EnergyInsight> => {
-  const totalConsumption = data.reduce((acc, curr) => acc + curr.value, 0);
-  const totalCost = data.reduce((acc, curr) => acc + (curr.cost || 0), 0) / 100;
-  const peakConsumption = Math.max(...data.map(d => d.value));
-  const avgUnitRate = (totalCost * 100) / (totalConsumption || 1);
+export interface InsightRequest {
+  slots: PricedSlot[];
+  energyType: EnergyType;
+  /** Human-readable period, e.g. "latest 7 days (24 Nov to 30 Nov)". */
+  periodLabel: string;
+}
 
-  // Half-hourly detail for a day, daily totals for anything longer, to keep the prompt small.
-  let summaryDetails = '';
-  if (timeframe === '24h') {
-    summaryDetails = data.map(d => `${new Date(d.startAt).toLocaleTimeString()}: ${d.value}kWh @ ${d.unitRate?.toFixed(2)}p`).join('\n');
-  } else {
-    const dailyData: Record<string, { kwh: number; cost: number }> = {};
-    data.forEach(d => {
-      const dateKey = new Date(d.startAt).toLocaleDateString();
-      if (!dailyData[dateKey]) dailyData[dateKey] = { kwh: 0, cost: 0 };
-      dailyData[dateKey].kwh += d.value;
-      dailyData[dateKey].cost += d.cost || 0;
-    });
-    summaryDetails = Object.entries(dailyData)
-      .map(([date, vals]) => `${date}: ${vals.kwh.toFixed(2)}kWh, Spend: £${(vals.cost / 100).toFixed(2)}`)
+/** Half-hourly detail for up to a day of data, daily totals for anything longer, to keep the prompt small. */
+const describeSlots = (slots: PricedSlot[]): string => {
+  if (slots.length <= 48) {
+    return slots
+      .map(s => {
+        const time = new Date(s.startAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        const rate = s.unitRate === null ? 'unknown rate' : `${s.unitRate.toFixed(2)}p`;
+        return `${time}: ${s.kwh.toFixed(3)}kWh @ ${rate}`;
+      })
       .join('\n');
   }
 
+  const daily = new Map<string, { kwh: number; cost: number }>();
+  for (const s of slots) {
+    const day = new Date(s.startAt).toLocaleDateString('en-GB');
+    const totals = daily.get(day) ?? { kwh: 0, cost: 0 };
+    totals.kwh += s.kwh;
+    totals.cost += s.cost;
+    daily.set(day, totals);
+  }
+  return [...daily]
+    .map(([day, t]) => `${day}: ${t.kwh.toFixed(2)}kWh, Spend: £${(t.cost / 100).toFixed(2)}`)
+    .join('\n');
+};
+
+export const analyzeConsumption = async ({ slots, energyType, periodLabel }: InsightRequest): Promise<EnergyInsight> => {
+  const summary = summarise(slots);
+
   const prompt = `
-    Analyze the energy consumption and cost patterns for a UK household over the ${timeframe}.
+    Analyze the ${energyType} consumption and cost patterns for a UK household over the ${periodLabel}.
 
     Overall Stats:
-    - Period: ${timeframe}
-    - Total Consumption: ${totalConsumption.toFixed(2)} kWh
-    - Total Spend: £${totalCost.toFixed(2)}
-    - Average Unit Rate: ${avgUnitRate.toFixed(2)} p/kWh
-    - Highest 30-min usage: ${peakConsumption.toFixed(2)} kWh
+    - Total Consumption: ${summary.totalKwh.toFixed(2)} kWh
+    - Total Spend (unit rates only, no standing charge): £${(summary.totalCost / 100).toFixed(2)}
+    - Average Unit Rate: ${summary.averageRate.toFixed(2)} p/kWh
+    - Highest 30-min usage: ${summary.peakKwh.toFixed(2)} kWh
 
-    Historical Data Points:
-    ${summaryDetails}
+    Data Points:
+    ${describeSlots(slots)}
 
     Role: You are an expert energy efficiency analyst.
     Task:
@@ -70,7 +82,7 @@ export const analyzeConsumption = async (data: ConsumptionPoint[], timeframe: Ti
         properties: {
           summary: { type: Type.STRING },
           recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
-          trend: { type: Type.STRING, description: "Must be 'up', 'down', or 'stable'" },
+          trend: { type: Type.STRING, enum: ['up', 'down', 'stable'] },
           estimatedSavings: { type: Type.STRING },
         },
         required: ['summary', 'recommendations', 'trend', 'estimatedSavings'],
