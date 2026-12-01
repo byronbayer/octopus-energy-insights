@@ -1,0 +1,6 @@
+{
+  "name": "Octopus Energy Insights",
+  "description": "A sophisticated energy dashboard that fetches real-time consumption data from Octopus Energy's GraphQL API and uses Gemini AI to provide intelligent insights and usage optimization tips.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
