@@ -11,12 +11,12 @@ Requires Node.js 20 or later.
    ```
    GEMINI_API_KEY=your-key
    ```
-3. Start the dev server: `npm run dev`, then open http://localhost:3000
+3. Start the dev server: `npm run dev`, then open http://localhost:5173
 4. Enter your Octopus API key from the [developer dashboard](https://octopus.energy/dashboard/developer/).
 
 | Script | What it does |
 | --- | --- |
-| `npm run dev` | Dev server on port 3000 |
+| `npm run dev` | Dev server on port 5173 (add `-- --host` to open it to your network) |
 | `npm run build` | Production build into `dist/` |
 | `npm test` | Unit tests (Vitest) |
 | `npm run typecheck` | TypeScript check |
