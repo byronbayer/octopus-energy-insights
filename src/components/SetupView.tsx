@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { Icons } from '../constants';
+import { Icons } from '../ui/icons';
 import { OctopusCredentials } from '../types';
 
 interface SetupViewProps {

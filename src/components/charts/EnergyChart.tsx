@@ -1,10 +1,10 @@
 
 import React from 'react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Brush, ReferenceLine } from 'recharts';
-import { ChartData, TimeFrame } from '../types';
-import { COLORS } from '../constants';
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Brush } from 'recharts';
+import { ChartData, TimeFrame } from '../../types';
+import { COLORS } from '../../ui/icons';
 
-interface PriceChartProps {
+interface EnergyChartProps {
   data: ChartData[];
   timeframe: TimeFrame;
   activeIndex: number | null;
@@ -17,20 +17,24 @@ const CustomTooltip = ({ active, payload }: any) => {
     return (
       <div className="bg-white p-4 border border-slate-200 shadow-xl rounded-2xl min-w-[180px] z-50">
         <div className="border-b border-slate-100 pb-2 mb-3">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Rate Window</p>
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Reading Period</p>
           <p className="text-xs font-bold text-slate-800">{data.fullDate} @ {data.time}</p>
         </div>
         <div className="space-y-3">
           <div>
-            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Unit Rate</p>
-            <p className="text-lg font-bold leading-none text-blue-600">
-              {data.unitRate.toFixed(2)} p/kWh
+            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Usage</p>
+            <p className="text-lg font-bold leading-none" style={{ color: COLORS.primary }}>
+              {data.consumption.toFixed(3)} kWh
             </p>
           </div>
           <div className="flex justify-between pt-2 border-t border-slate-100">
             <div>
-              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Consumption</p>
-              <p className="font-bold text-slate-800">{data.consumption.toFixed(2)} kWh</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Cost</p>
+              <p className="font-bold text-slate-800">£{data.cost.toFixed(2)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Rate</p>
+              <p className="font-bold text-slate-400">{data.unitRate.toFixed(1)}p</p>
             </div>
           </div>
         </div>
@@ -40,7 +44,7 @@ const CustomTooltip = ({ active, payload }: any) => {
   return null;
 };
 
-const PriceChart: React.FC<PriceChartProps> = ({ data, timeframe, activeIndex, onPointSelect }) => {
+const EnergyChart: React.FC<EnergyChartProps> = ({ data, timeframe, activeIndex, onPointSelect }) => {
   // Thin out X-axis ticks for longer periods
   const interval = timeframe === '24h' ? 3 : timeframe === '7d' ? 47 : 95;
 
@@ -60,9 +64,9 @@ const PriceChart: React.FC<PriceChartProps> = ({ data, timeframe, activeIndex, o
           onClick={handleClick}
         >
           <defs>
-            <linearGradient id="colorPrice" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3}/>
-              <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
+            <linearGradient id="colorConsumption" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={COLORS.primary} stopOpacity={0.3}/>
+              <stop offset="95%" stopColor={COLORS.primary} stopOpacity={0}/>
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
@@ -77,33 +81,32 @@ const PriceChart: React.FC<PriceChartProps> = ({ data, timeframe, activeIndex, o
             axisLine={false} 
             tickLine={false} 
             tick={{ fontSize: 12, fill: '#64748b' }}
-            unit="p"
+            unit="kWh"
           />
           <Tooltip 
             content={<CustomTooltip />} 
-            cursor={{ stroke: '#3b82f6', strokeWidth: 1, strokeDasharray: '5 5' }} 
+            cursor={{ stroke: COLORS.primary, strokeWidth: 1, strokeDasharray: '5 5' }} 
           />
-
+          
           {activeIndex !== null && (
             <ReferenceLine 
               x={timeframe === '24h' ? data[activeIndex].time : data[activeIndex].fullDate} 
-              stroke="#3b82f6" 
+              stroke={COLORS.primary} 
               strokeWidth={2}
             />
           )}
 
           <Area 
-            type="stepAfter" 
-            dataKey="unitRate" 
-            stroke="#3b82f6" 
+            type="monotone" 
+            dataKey="consumption" 
+            stroke={COLORS.primary} 
             strokeWidth={timeframe === '24h' ? 3 : 1.5}
             fillOpacity={1} 
-            fill="url(#colorPrice)" 
+            fill="url(#colorConsumption)" 
             animationDuration={1500}
-            activeDot={{ r: 6, strokeWidth: 0, fill: '#3b82f6' }}
+            activeDot={{ r: 6, strokeWidth: 0, fill: COLORS.primary }}
           />
 
-          {/* Navigation and Zoom Slider */}
           <Brush 
             dataKey={timeframe === '24h' ? 'time' : 'fullDate'} 
             height={30} 
@@ -111,8 +114,6 @@ const PriceChart: React.FC<PriceChartProps> = ({ data, timeframe, activeIndex, o
             fill="#f8fafc"
             travellerWidth={10}
             gap={1}
-            startIndex={0}
-            endIndex={data.length - 1}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -120,4 +121,4 @@ const PriceChart: React.FC<PriceChartProps> = ({ data, timeframe, activeIndex, o
   );
 };
 
-export default PriceChart;
+export default EnergyChart;

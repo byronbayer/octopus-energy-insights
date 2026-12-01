@@ -1,9 +1,9 @@
 
 import React, { useState } from 'react';
-import { ChartData, EnergyInsight, ConsumptionPoint, TimeFrame, OctopusAccount, SupplyPoint } from '../types';
-import { Icons, COLORS } from '../constants';
-import EnergyChart from './EnergyChart';
-import PriceChart from './PriceChart';
+import { ChartData, EnergyInsight, ConsumptionPoint, TimeFrame, OctopusAccount, SupplyPoint } from '../../types';
+import { Icons, COLORS } from '../../ui/icons';
+import EnergyChart from '../charts/EnergyChart';
+import PriceChart from '../charts/PriceChart';
 
 interface DashboardProps {
   consumption: ConsumptionPoint[];

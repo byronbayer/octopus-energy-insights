@@ -1,12 +1,12 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import DatePicker from 'react-datepicker';
-import { fetchOctopusAccount, fetchConsumption, fetchUnitRates } from './services/octopusService';
-import { analyzeConsumption } from './services/geminiService';
+import { fetchOctopusAccount, fetchConsumption, fetchUnitRates } from './api/octopus';
+import { analyzeConsumption, isGeminiConfigured } from './api/gemini';
 import { OctopusAccount, ConsumptionPoint, EnergyInsight, ChartData, OctopusCredentials, TimeFrame, SupplyPoint } from './types';
-import Dashboard from './components/Dashboard';
+import Dashboard from './components/dashboard/Dashboard';
 import SetupView from './components/SetupView';
-import { Icons } from './constants';
+import { Icons } from './ui/icons';
 
 const CREDENTIALS_KEY = 'octopus_insights_creds';
 
@@ -266,11 +266,16 @@ const App: React.FC = () => {
       setChartData(transformed);
       setLoading(false);
 
-      if (combinedData.length > 0) {
+      if (combinedData.length > 0 && isGeminiConfigured()) {
         setLoadingInsights(true);
-        const aiResponse = await analyzeConsumption(combinedData, selectedPeriod);
-        setInsights(aiResponse);
-        setLoadingInsights(false);
+        try {
+          setInsights(await analyzeConsumption(combinedData, selectedPeriod));
+        } catch (e) {
+          console.error('Gemini analysis error:', e);
+          setInsights(null);
+        } finally {
+          setLoadingInsights(false);
+        }
       }
     } catch (err: any) {
       console.error('App Initialization Error:', err);
