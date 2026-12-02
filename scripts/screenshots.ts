@@ -1,0 +1,116 @@
+// Takes the README screenshots from the demo (made-up data, see demo.ts) and renders the PNG site
+// icons from public/favicon.svg. Uses the Chrome (or Edge) installed on this computer.
+//
+//   npm run build && npm run screenshots
+//
+// Writes docs/screenshots/*.png, public/favicon-32.png and public/apple-touch-icon.png.
+import { mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
+import { DEMO_PASSWORD, DEMO_USERNAME, startDemo } from './demo';
+
+const PORT = 8091;
+const BASE = `http://localhost:${PORT}`;
+const OUT = path.resolve('docs/screenshots');
+
+const launch = async (): Promise<Browser> => {
+  for (const channel of ['chrome', 'msedge']) {
+    try {
+      return await chromium.launch({ channel });
+    } catch {
+      // Try the next browser.
+    }
+  }
+  throw new Error('Install Google Chrome or Microsoft Edge to take screenshots.');
+};
+
+/** The nearest enclosing section of a dashboard heading: the div with the given class. */
+const section = (page: Page, heading: string, cssClass: string): Locator =>
+  page.getByRole('heading', { name: heading, exact: true }).locator(`xpath=ancestor::div[contains(@class,'${cssClass}')][1]`);
+
+/** Screenshots the whole page (down to `height`, if given), or an element with a margin around it. */
+const shot = async (target: Page | Locator, name: string, height?: number, marginTop = 16) => {
+  const file = path.join(OUT, name);
+  if ('goto' in target) {
+    const width = target.viewportSize()!.width;
+    await target.screenshot({ path: file, fullPage: true, ...(height ? { clip: { x: 0, y: 0, width, height } } : {}) });
+  } else {
+    const box = (await target.boundingBox())!;
+    const margin = 16;
+    const x = Math.max(0, box.x - margin);
+    const y = Math.max(0, box.y - marginTop);
+    await target.page().screenshot({
+      path: file,
+      fullPage: true,
+      clip: { x, y, width: box.x + box.width + margin - x, height: box.y + box.height + margin - y },
+    });
+  }
+  console.log(`Wrote ${path.relative(process.cwd(), file)}`);
+};
+
+/** Waits for the charts to draw and finish animating. */
+const settle = async (page: Page) => {
+  await page.locator('svg.recharts-surface').first().waitFor();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1500);
+};
+
+const renderIcons = async (browser: Browser) => {
+  const svg = readFileSync('public/favicon.svg', 'utf8');
+  const render = async (markup: string, size: number, file: string) => {
+    const page = await browser.newPage({ viewport: { width: size, height: size } });
+    await page.setContent(
+      `<html><body style="margin:0;background:transparent">` +
+        `<img src="data:image/svg+xml;base64,${Buffer.from(markup).toString('base64')}" width="${size}" height="${size}" style="display:block">` +
+        `</body></html>`,
+    );
+    await page.screenshot({ path: file, omitBackground: true });
+    await page.close();
+    console.log(`Wrote ${file}`);
+  };
+  await render(svg, 32, 'public/favicon-32.png');
+  // iOS rounds the corners itself, so the home screen icon is square.
+  await render(svg.replace(/rx="\d+"/, 'rx="0"'), 180, 'public/apple-touch-icon.png');
+};
+
+const main = async () => {
+  mkdirSync(OUT, { recursive: true });
+  const server = await startDemo(PORT);
+  const browser = await launch();
+  try {
+    await renderIcons(browser);
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+
+    const signIn = await context.request.post(`${BASE}/api/login`, { data: { username: DEMO_USERNAME, password: DEMO_PASSWORD } });
+    if (!signIn.ok()) throw new Error(`Couldn't sign in to the demo: ${signIn.status()}`);
+
+    await page.goto(BASE);
+    await page.getByRole('button', { name: '30D', exact: true }).click();
+    await settle(page);
+    const chart = page.getByRole('heading', { name: 'Consumption Profile' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]');
+    const chartBox = (await chart.boundingBox())!;
+    await shot(page, 'dashboard.png', Math.ceil(chartBox.y + chartBox.height + 24));
+
+    await shot(page.getByText('Optimization Checklist').locator('xpath=../..'), 'insights.png');
+    // These sections have their own space above, so no margin there (it would catch the card above).
+    await shot(section(page, 'Daily Totals', 'pt-6'), 'readings.png', undefined, 0);
+    await shot(section(page, 'Car Charging', 'pt-6'), 'car-charging.png', undefined, 0);
+
+    await page.getByRole('button', { name: '7D', exact: true }).click();
+    await settle(page);
+    await shot(page.getByRole('heading', { name: 'Consumption Profile' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]'), 'week-chart.png');
+
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByText('Car charging').first().waitFor();
+    await page.waitForTimeout(300);
+    // The heading and the form together.
+    await shot(page.locator('form').locator('xpath=..'), 'settings.png');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+};
+
+await main();
