@@ -1,0 +1,193 @@
+export type EnergyType = 'electricity' | 'gas';
+
+export type PresetTimeFrame = '24h' | '7d' | '30d' | '90d' | '12m';
+
+/** How readings are grouped for display. */
+export type Bucket = 'half-hour' | 'hour' | 'day' | 'week' | 'month';
+
+/** SMETS2 gas meters report volume (m³); SMETS1 gas meters report kWh. */
+export type GasUnit = 'm3' | 'kwh';
+
+/**
+ * What the user asked to see: the latest N hours of readings, or a fixed date range (ISO strings).
+ * A preset's `offset` steps back that many whole windows from the latest one (0 or absent = latest).
+ */
+export type PeriodSpec =
+  | { kind: 'latest'; timeframe: PresetTimeFrame; offset?: number }
+  | { kind: 'range'; from: string; to: string };
+
+export interface TimeRange {
+  from: string;
+  to: string;
+}
+
+export interface Agreement {
+  /** ISO timestamp. The agreement applies from validFrom (inclusive) to validTo (exclusive). */
+  validFrom: string;
+  /** ISO timestamp, or null while the agreement is open-ended. */
+  validTo: string | null;
+  tariffCode: string;
+  productCode: string;
+}
+
+export interface Meter {
+  serialNumber: string;
+}
+
+export interface SupplyPoint {
+  /** MPAN for electricity, MPRN for gas. */
+  id: string;
+  type: EnergyType;
+  isExport: boolean;
+  propertyId: string;
+  address: string;
+  agreements: Agreement[];
+  meters: Meter[];
+}
+
+export interface Property {
+  id: string;
+  address: string;
+  /**
+   * ISO timestamps from Octopus. movedOutAt is null while the account holder still lives there.
+   * Both are undefined on an account saved before these were recorded.
+   */
+  movedInAt?: string | null;
+  movedOutAt?: string | null;
+  supplyPoints: SupplyPoint[];
+}
+
+export interface OctopusAccount {
+  number: string;
+  properties: Property[];
+}
+
+export interface OctopusCredentials {
+  apiKey: string;
+  accountNumber?: string;
+}
+
+/** One half-hourly reading. `value` is in the meter's own unit until converted to kWh. */
+export interface Reading {
+  startAt: string;
+  endAt: string;
+  value: number;
+}
+
+/** A unit rate in pence per kWh including VAT, valid from validFrom (inclusive) to validTo (exclusive). */
+export interface Rate {
+  validFrom: string;
+  validTo: string | null;
+  value: number;
+  paymentMethod?: string | null;
+}
+
+/** Unit rates for one tariff, sorted by validFrom. Two-rate tariffs (e.g. Economy 7) use day and night. */
+export interface TariffRates {
+  tariffCode: string;
+  standard: Rate[];
+  day: Rate[];
+  night: Rate[];
+}
+
+/** Usage and cost for one half hour, summed across every import supply point being viewed. */
+export interface PricedSlot {
+  startAt: string;
+  endAt: string;
+  kwh: number;
+  /** Pence, including VAT. Readings without a matching rate add nothing. */
+  cost: number;
+  /** Pence per kWh, or null when no reading in this slot had a matching rate. */
+  unitRate: number | null;
+  /** Part of `kwh` that went into the car, from the EV charger. Absent when there was none. */
+  evKwh?: number;
+  /**
+   * Part of `evKwh` that isn't charged per kWh because a subscription such as Intelligent Drive Pack
+   * covers it. It is in `kwh` but not in `cost`. Absent when there was none.
+   */
+  includedKwh?: number;
+}
+
+export interface EnergySummary {
+  totalKwh: number;
+  /** Pence. */
+  totalCost: number;
+  /** Pence per kWh, over the kWh that are charged per kWh. */
+  averageRate: number;
+  peakKwh: number;
+  /** Half hours with readings, so `halfHours / 48` is the number of days the totals cover. */
+  halfHours: number;
+  /**
+   * Always-on use: a typical quiet half hour (the 10th percentile, leaving out car charging), in kWh.
+   * Times 48, it is the kWh a day used whatever happens.
+   */
+  baseloadKwh: number;
+  /** Car charging within totalKwh. Absent when there was none. */
+  evKwh?: number;
+  /** Car charging covered by a subscription, so not in totalCost. Absent when there was none. */
+  includedKwh?: number;
+  /** Pence: the car charging at the unit rates of the time. Absent when there was none. */
+  evValue?: number;
+}
+
+/** Totals for an earlier window that the current period is compared with. */
+export interface PeriodComparison {
+  range: TimeRange;
+  summary: EnergySummary;
+  /** Share of the half hours in `range` that have a reading, from 0 to 1. */
+  coverage: number;
+}
+
+/** A comparison with less of its period covered than this is not shown: its totals would mislead. */
+export const MIN_COMPARISON_COVERAGE = 0.9;
+
+export interface EnergyData {
+  points: SupplyPoint[];
+  /** Grouped into `bucket`: each slot's startAt and endAt span the whole bucket. */
+  slots: PricedSlot[];
+  bucket: Bucket;
+  /** Time span the readings actually cover, or null when there are none. */
+  range: TimeRange | null;
+  /** Worked out from the half-hourly readings, so `peakKwh` is the peak half hour. */
+  summary: EnergySummary;
+  comparisons: { previous: PeriodComparison | null; lastYear: PeriodComparison | null };
+  /** Car charging sessions in the window, oldest first. Empty when there was none. */
+  charging: ChargingSession[];
+  warnings: string[];
+}
+
+/** A run of half hours in which the car charged. Times are to the half hour. */
+export interface ChargingSession {
+  startAt: string;
+  endAt: string;
+  kwh: number;
+  /** Part of `kwh` covered by a subscription such as Intelligent Drive Pack. */
+  includedKwh: number;
+  /** Pence: what `kwh` comes to at the unit rates of the time, or null when a rate is missing. */
+  valueAtUnitRate: number | null;
+}
+
+export interface EnergyInsight {
+  summary: string;
+  recommendations: string[];
+  trend: 'up' | 'down' | 'stable';
+  estimatedSavings: string;
+  /** When Claude wrote this answer (ISO). Set by the server; a stored answer keeps its original time. */
+  generatedAt?: string;
+}
+
+export interface ChartData {
+  /** ISO timestamp of the start of the bucket. */
+  startAt: string;
+  axisLabel: string;
+  tooltipLabel: string;
+  consumption: number;
+  /** Pounds. */
+  cost: number;
+  /** Pence per kWh, or null when unknown. */
+  unitRate: number | null;
+  /** Car charging within `consumption`, in kWh. Absent when there was none. */
+  evKwh?: number;
+  /** Car charging covered by a subscription, so not in `cost`. Absent when there was none. */
+  includedKwh?: number;
+}

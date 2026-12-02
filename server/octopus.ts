@@ -1,0 +1,266 @@
+import { compareAgreementsNewestFirst, isVoidAgreement } from '../src/domain/portfolio';
+import { makeTariffRates } from '../src/domain/pricing';
+import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
+import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
+
+const GRAPHQL_URL = 'https://api.octopus.energy/v1/graphql/';
+const REST_URL = 'https://api.octopus.energy/v1';
+const TOKEN_LIFETIME_MS = 55 * 60 * 1000;
+const MAX_CONSUMPTION_PAGE = 25000;
+const MAX_RATES_PAGE = 1500;
+
+// Tokens are only used to discover the account number. Cached per API key so a new key never
+// reuses the previous user's token.
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+/** Forget any cached tokens. Call this on sign-out. */
+export const clearOctopusSession = (): void => tokenCache.clear();
+
+const cleanKey = (apiKey: string): string => apiKey.trim().replace(/[\x00-\x1F\x7F-\x9F​-‍﻿]/g, '');
+
+const basicAuth = (apiKey: string): string => `Basic ${btoa(`${cleanKey(apiKey)}:`)}`;
+
+const getJson = async <T>(url: string, init: RequestInit = {}): Promise<T> => {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}) as { detail?: string });
+    throw new Error(body?.detail || `Octopus API returned HTTP ${response.status}.`);
+  }
+  return response.json() as Promise<T>;
+};
+
+interface Page<T> {
+  next: string | null;
+  results: T[];
+}
+
+const getAllPages = async <T>(url: string, init: RequestInit = {}): Promise<T[]> => {
+  const results: T[] = [];
+  let next: string | null = url;
+  while (next) {
+    const page: Page<T> = await getJson<Page<T>>(next, init);
+    results.push(...(page.results ?? []));
+    next = page.next;
+  }
+  return results;
+};
+
+const graphql = async <T>(query: string, variables: object, token?: string, signal?: AbortSignal): Promise<T> => {
+  const result = await getJson<{ data?: T; errors?: Array<{ message: string }> }>(GRAPHQL_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...(token ? { Authorization: token } : {}),
+    },
+    body: JSON.stringify({ query, variables }),
+    signal,
+  });
+  if (result.errors?.length) throw new Error(result.errors.map(e => e.message).join(', '));
+  if (!result.data) throw new Error('The Octopus API returned no data.');
+  return result.data;
+};
+
+const getToken = async (apiKey: string, signal?: AbortSignal): Promise<string> => {
+  const key = cleanKey(apiKey);
+  const cached = tokenCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.token;
+
+  const data = await graphql<{ obtainKrakenToken?: { token?: string } }>(
+    `mutation ObtainKrakenToken($input: ObtainJSONWebTokenInput!) { obtainKrakenToken(input: $input) { token } }`,
+    { input: { APIKey: key } },
+    undefined,
+    signal,
+  ).catch((e: Error) => {
+    throw new Error(`Authentication failed: ${e.message}`);
+  });
+
+  const token = data.obtainKrakenToken?.token;
+  if (!token) throw new Error('The Octopus API did not return a valid token.');
+  tokenCache.set(key, { token, expiresAt: Date.now() + TOKEN_LIFETIME_MS });
+  return token;
+};
+
+const discoverAccountNumber = async (apiKey: string, signal?: AbortSignal): Promise<string> => {
+  const token = await getToken(apiKey, signal);
+  const data = await graphql<{ viewer?: { accounts?: Array<{ number: string }> } }>(
+    `query { viewer { accounts { number } } }`,
+    {},
+    token,
+    signal,
+  );
+  const number = data.viewer?.accounts?.[0]?.number;
+  if (!number) throw new Error('No accounts were found for this API key.');
+  return number;
+};
+
+// Shapes of the REST responses, limited to the fields used here.
+interface RestAgreement {
+  tariff_code: string;
+  valid_from: string;
+  valid_to: string | null;
+}
+interface RestMeterPoint {
+  mpan?: string;
+  mprn?: string;
+  is_export?: boolean;
+  agreements?: RestAgreement[];
+  meters?: Array<{ serial_number: string }>;
+}
+interface RestProperty {
+  id: number | string;
+  address_line_1?: string;
+  address_line_2?: string;
+  address_line_3?: string;
+  town?: string;
+  postcode?: string;
+  moved_in_at?: string | null;
+  moved_out_at?: string | null;
+  electricity_meter_points?: RestMeterPoint[];
+  gas_meter_points?: RestMeterPoint[];
+}
+
+const toAgreements = (agreements: RestAgreement[] = []): Agreement[] =>
+  agreements
+    .map(a => ({
+      validFrom: a.valid_from,
+      validTo: a.valid_to,
+      tariffCode: a.tariff_code,
+      productCode: productCodeFromTariff(a.tariff_code),
+    }))
+    .filter(a => !isVoidAgreement(a))
+    .sort(compareAgreementsNewestFirst);
+
+const toSupplyPoint = (mp: RestMeterPoint, type: EnergyType, propertyId: string, address: string): SupplyPoint => {
+  const agreements = toAgreements(mp.agreements);
+  return {
+    id: (type === 'electricity' ? mp.mpan : mp.mprn) ?? '',
+    type,
+    isExport: mp.is_export === true || agreements.some(a => isExportTariff(a.tariffCode)),
+    propertyId,
+    address,
+    agreements,
+    meters: (mp.meters ?? []).map(m => ({ serialNumber: m.serial_number })),
+  };
+};
+
+export const fetchAccount = async (
+  apiKey: string,
+  accountNumber?: string,
+  signal?: AbortSignal,
+): Promise<OctopusAccount> => {
+  const number = accountNumber?.trim().toUpperCase() || (await discoverAccountNumber(apiKey, signal));
+  const data = await getJson<{ number: string; properties?: RestProperty[] }>(`${REST_URL}/accounts/${number}/`, {
+    headers: { Authorization: basicAuth(apiKey) },
+    signal,
+  });
+
+  return {
+    number: data.number,
+    properties: (data.properties ?? []).map(prop => {
+      const id = String(prop.id);
+      const address = [prop.address_line_1, prop.address_line_2, prop.address_line_3, prop.town, prop.postcode]
+        .filter(Boolean)
+        .join(', ');
+      return {
+        id,
+        address,
+        movedInAt: prop.moved_in_at ?? null,
+        movedOutAt: prop.moved_out_at ?? null,
+        supplyPoints: [
+          ...(prop.electricity_meter_points ?? []).map(mp => toSupplyPoint(mp, 'electricity', id, address)),
+          ...(prop.gas_meter_points ?? []).map(mp => toSupplyPoint(mp, 'gas', id, address)),
+        ],
+      };
+    }),
+  };
+};
+
+/** Either the latest `count` readings, or every reading between two ISO timestamps. */
+export type ReadingQuery = { kind: 'latest'; count: number } | { kind: 'range'; from: string; to: string };
+
+interface RestReading {
+  interval_start: string;
+  interval_end: string;
+  consumption: number | string;
+}
+
+/** Half-hourly readings for one meter, oldest first, in the meter's own unit. */
+export const fetchReadings = async (
+  apiKey: string,
+  point: SupplyPoint,
+  serialNumber: string,
+  query: ReadingQuery,
+  signal?: AbortSignal,
+): Promise<Reading[]> => {
+  const fuel = point.type === 'electricity' ? 'electricity-meter-points' : 'gas-meter-points';
+  const params = new URLSearchParams();
+  if (query.kind === 'latest') {
+    params.set('page_size', String(Math.min(query.count, MAX_CONSUMPTION_PAGE)));
+    params.set('order_by', '-period');
+  } else {
+    params.set('period_from', query.from);
+    params.set('period_to', query.to);
+    params.set('page_size', String(MAX_CONSUMPTION_PAGE));
+    params.set('order_by', 'period');
+  }
+  const url = `${REST_URL}/${fuel}/${point.id}/meters/${serialNumber}/consumption/?${params}`;
+  const init = { headers: { Authorization: basicAuth(apiKey) }, signal };
+
+  // "Latest" needs only the first page: it already holds the newest `count` readings.
+  const raw =
+    query.kind === 'latest'
+      ? ((await getJson<Page<RestReading>>(url, init)).results ?? [])
+      : await getAllPages<RestReading>(url, init);
+
+  return raw
+    .map(r => ({ startAt: r.interval_start, endAt: r.interval_end, value: Number(r.consumption) || 0 }))
+    .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+};
+
+interface RestRate {
+  value_inc_vat: number;
+  valid_from: string;
+  valid_to: string | null;
+  payment_method?: string | null;
+}
+
+const fetchRates = async (
+  tariffCode: string,
+  type: EnergyType,
+  rateType: 'standard-unit-rates' | 'day-unit-rates' | 'night-unit-rates',
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<Rate[]> => {
+  const fuel = type === 'electricity' ? 'electricity-tariffs' : 'gas-tariffs';
+  const params = new URLSearchParams({ period_from: from, period_to: to, page_size: String(MAX_RATES_PAGE) });
+  const url = `${REST_URL}/products/${productCodeFromTariff(tariffCode)}/${fuel}/${tariffCode}/${rateType}/?${params}`;
+  const raw = await getAllPages<RestRate>(url, { signal });
+  return raw.map(r => ({
+    value: r.value_inc_vat,
+    validFrom: r.valid_from,
+    validTo: r.valid_to,
+    paymentMethod: r.payment_method,
+  }));
+};
+
+/** Unit rates for a tariff between two ISO timestamps. Fetches day and night rates for two-rate tariffs. */
+export const fetchTariffRates = async (
+  tariffCode: string,
+  type: EnergyType,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<TariffRates> => {
+  if (type === 'electricity' && isTwoRateTariff(tariffCode)) {
+    const [day, night] = await Promise.all([
+      fetchRates(tariffCode, type, 'day-unit-rates', from, to, signal),
+      fetchRates(tariffCode, type, 'night-unit-rates', from, to, signal),
+    ]);
+    return makeTariffRates(tariffCode, { day, night });
+  }
+  return makeTariffRates(tariffCode, {
+    standard: await fetchRates(tariffCode, type, 'standard-unit-rates', from, to, signal),
+  });
+};

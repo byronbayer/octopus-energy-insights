@@ -4,22 +4,41 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --env-file-if-exists=.env --watch --import tsx server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --target=node26 --outfile=dist/server/index.js",
+    "start": "node dist/server/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/vitest.mjs run",
+    "test:watch": "node scripts/vitest.mjs",
+    "probe:dispatches": "node --env-file-if-exists=.env --import tsx scripts/probe-dispatches.ts",
+    "probe:zappi": "node --env-file-if-exists=.env --import tsx scripts/probe-zappi.ts"
   },
   "dependencies": {
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "recharts": "2.12.7",
-    "@google/genai": "^1.34.0",
-    "react-datepicker": "7.5.0",
-    "date-fns": "4.1.0"
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23"
   },
   "devDependencies": {
+    "@tanstack/react-query": "^5.108.4",
     "@types/node": "^22.14.0",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^5.0.0",
+    "autoprefixer": "^10.7.1",
+    "concurrently": "^10.0.7",
+    "date-fns": "4.1.0",
+    "esbuild": "^0.28.2",
+    "postcss": "^8.5.34",
+    "react": "18.3.1",
+    "react-datepicker": "7.5.0",
+    "react-dom": "18.3.1",
+    "recharts": "2.12.7",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.23.15",
     "typescript": "~5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2"
   }
 }

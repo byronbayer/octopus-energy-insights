@@ -1,0 +1,193 @@
+import React, { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError, startSync, type ServerStatus } from '../api/client';
+import { splitProperties } from '../domain/portfolio';
+import type { EnergyType, GasUnit, PeriodSpec } from '../domain/types';
+import { STATUS_KEY, energyQueryKey, useAccount, useEnergyData, useInsights } from '../hooks/queries';
+import { useStoredState } from '../hooks/useStoredState';
+import { describePeriod } from '../ui/format';
+import Dashboard from './dashboard/Dashboard';
+import EnergyTypeToggle from './EnergyTypeToggle';
+import NavBar from './NavBar';
+import Notice from './Notice';
+import PeriodSelector from './PeriodSelector';
+
+interface DashboardPageProps {
+  status: ServerStatus;
+  onOpenSettings: () => void;
+  onSignOut: () => void;
+}
+
+const Spinner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="bg-white p-20 rounded-3xl border border-slate-100 flex items-center justify-center text-slate-500 font-medium">
+    <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
+    {children}
+  </div>
+);
+
+const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
+  <button
+    onClick={onClick}
+    className="mt-3 bg-white text-red-700 border border-red-200 text-xs font-bold px-4 py-2 rounded-xl hover:bg-red-100 transition-colors"
+  >
+    Try again
+  </button>
+);
+
+const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, onSignOut }) => {
+  const queryClient = useQueryClient();
+  const [period, setPeriod] = useState<PeriodSpec>({ kind: 'latest', timeframe: '24h' });
+  const [energyType, setEnergyType] = useState<EnergyType>('electricity');
+  const [gasUnit, setGasUnit] = useStoredState<GasUnit>('octopus_insights_gas_unit', 'm3');
+  const [compareTo, setCompareTo] = useStoredState<'previous' | 'lastYear'>('octopus_insights_compare_to', 'previous');
+
+  const { sync } = status;
+  const syncedAt = sync.lastRun?.finishedAt ?? null;
+  // Until one sync has worked, an empty result means "not downloaded yet", not "no data".
+  const neverSynced = sync.lastRun?.ok !== true;
+
+  const syncMutation = useMutation({
+    mutationFn: startSync,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: STATUS_KEY }),
+  });
+
+  const accountQuery = useAccount(syncedAt, true);
+  const account = accountQuery.data;
+  // The server answers 409 until the first sync has stored the account.
+  const accountNotSynced = accountQuery.error instanceof ApiError && accountQuery.error.status === 409;
+  const energyQuery = useEnergyData(account?.number, syncedAt, energyType, period, gasUnit);
+  const energy = energyQuery.data;
+  const periodLabel = describePeriod(period, energy?.range ?? null);
+  const energyKey = energyQueryKey(account?.number, syncedAt, energyType, period, gasUnit);
+  const insightsQuery = useInsights(
+    status.claudeConfigured,
+    energyKey,
+    energy,
+    energyQuery.dataUpdatedAt,
+    energyType,
+    gasUnit,
+    period,
+    periodLabel,
+  );
+
+  const addresses = energy?.points.length
+    ? [...new Set(energy.points.map(p => p.address))].join(' | ')
+    : account && (splitProperties(account, Date.now()).current[0] ?? account.properties[0])?.address;
+
+  const downloading = sync.running && neverSynced;
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-12">
+      <NavBar
+        accountNumber={status.accountNumber ?? account?.number}
+        sync={sync}
+        onSync={() => syncMutation.mutate()}
+        onSettings={onOpenSettings}
+        onSignOut={onSignOut}
+      />
+
+      <main className="max-w-7xl mx-auto px-6">
+        {sync.running && (
+          <Notice tone="info" title="Syncing your data">
+            <p>{sync.progress ?? 'Working...'}</p>
+          </Notice>
+        )}
+
+        {!sync.running && sync.lastRun && !sync.lastRun.ok && (
+          <Notice tone="error" title="The last sync failed">
+            <p>{sync.lastRun.message ?? 'No details were recorded.'}</p>
+          </Notice>
+        )}
+
+        {!sync.running && sync.lastRun?.ok && sync.lastRun.message && (
+          <Notice tone="warning" title="The last sync finished with problems">
+            <p>{sync.lastRun.message}</p>
+          </Notice>
+        )}
+
+        {syncMutation.isError && (
+          <Notice tone="error" title="Couldn't start a sync">
+            <p>{syncMutation.error.message}</p>
+          </Notice>
+        )}
+
+        {accountQuery.isError && !accountNotSynced && (
+          <Notice tone="error" title="Couldn't load your account">
+            <p>{accountQuery.error.message}</p>
+            <RetryButton onClick={() => accountQuery.refetch()} />
+          </Notice>
+        )}
+
+        {accountQuery.isPending && <Spinner>Loading your account...</Spinner>}
+
+        {accountNotSynced && <Spinner>{downloading ? 'Downloading your history…' : 'Waiting for the first sync...'}</Spinner>}
+
+        {account && (
+          <>
+            <PeriodSelector
+              period={period}
+              onChange={setPeriod}
+              busy={energyQuery.isFetching}
+              heading={
+                <>
+                  <h2 className="text-3xl font-bold text-slate-900">Your Energy</h2>
+                  <p className="text-slate-500 mt-1">
+                    Supply Address: <span className="text-slate-900 font-semibold">{addresses}</span>
+                  </p>
+                </>
+              }
+              controls={
+                <EnergyTypeToggle
+                  energyType={energyType}
+                  onEnergyTypeChange={setEnergyType}
+                  gasUnit={gasUnit}
+                  onGasUnitChange={setGasUnit}
+                />
+              }
+            />
+
+            {energyQuery.isError && (
+              <Notice tone="error" title="Couldn't load your usage">
+                <p>{energyQuery.error.message}</p>
+                <RetryButton onClick={() => energyQuery.refetch()} />
+              </Notice>
+            )}
+
+            {energy && energy.warnings.length > 0 && (
+              <Notice tone="warning" title="Some data is missing">
+                {energy.warnings.map(w => (
+                  <p key={w}>{w}</p>
+                ))}
+              </Notice>
+            )}
+
+            {energyQuery.isPending && !energyQuery.isError ? (
+              <Spinner>Loading readings and tariffs...</Spinner>
+            ) : energy && energy.slots.length === 0 && downloading ? (
+              <Spinner>Downloading your history…</Spinner>
+            ) : (
+              energy && (
+                <Dashboard
+                  data={energy}
+                  account={account}
+                  energyType={energyType}
+                  periodLabel={periodLabel}
+                  compareTo={compareTo}
+                  onCompareToChange={setCompareTo}
+                  insights={{
+                    enabled: status.claudeConfigured,
+                    loading: insightsQuery.isFetching,
+                    data: insightsQuery.data,
+                    error: insightsQuery.error?.message,
+                  }}
+                />
+              )
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default DashboardPage;
