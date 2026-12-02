@@ -1,5 +1,6 @@
 services:
   octopus-insights:
+    image: octopus-energy-insights:latest
     build: .
     restart: unless-stopped
     ports:

@@ -57,6 +57,8 @@ describe('fetchAccount', () => {
         address_line_2: '',
         town: 'Testville',
         postcode: 'TE1 1ST',
+        moved_in_at: '2024-12-15T00:00:00Z',
+        moved_out_at: null,
         electricity_meter_points: [
           {
             mpan: '1200000000001',
@@ -64,6 +66,8 @@ describe('fetchAccount', () => {
             agreements: [
               { tariff_code: 'E-1R-VAR-22-11-01-C', valid_from: '2025-01-01T00:00:00Z', valid_to: '2026-01-01T00:00:00Z' },
               { tariff_code: 'E-1R-AGILE-24-10-01-C', valid_from: '2026-01-01T00:00:00Z', valid_to: null },
+              // Void: starts and ends at the same moment, so it never applied.
+              { tariff_code: 'E-1R-VAR-22-11-01-C', valid_from: '2026-01-01T00:00:00Z', valid_to: '2026-01-01T00:00:00Z' },
             ],
             meters: [{ serial_number: 'OLD-METER' }, { serial_number: 'NEW-METER' }],
           },
@@ -107,6 +111,8 @@ describe('fetchAccount', () => {
     const property = account.properties[0];
     expect(property.id).toBe('987');
     expect(property.address).toBe('1 Test Street, Testville, TE1 1ST');
+    expect(property.movedInAt).toBe('2024-12-15T00:00:00Z');
+    expect(property.movedOutAt).toBeNull();
     expect(property.supplyPoints.map(p => [p.id, p.type, p.isExport])).toEqual([
       ['1200000000001', 'electricity', false],
       ['1200000000002', 'electricity', true],
@@ -115,7 +121,7 @@ describe('fetchAccount', () => {
     expect(property.supplyPoints.every(p => p.propertyId === '987' && p.address === property.address)).toBe(true);
 
     const [elec, exportPoint, gas] = property.supplyPoints;
-    // Newest agreement first, even though the API listed the oldest first.
+    // Newest agreement first, even though the API listed the oldest first, and the void one dropped.
     expect(elec.agreements).toEqual([
       {
         tariffCode: 'E-1R-AGILE-24-10-01-C',

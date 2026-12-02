@@ -1,3 +1,4 @@
+import { compareAgreementsNewestFirst, isVoidAgreement } from '../src/domain/portfolio';
 import { makeTariffRates } from '../src/domain/pricing';
 import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
 import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
@@ -113,6 +114,8 @@ interface RestProperty {
   address_line_3?: string;
   town?: string;
   postcode?: string;
+  moved_in_at?: string | null;
+  moved_out_at?: string | null;
   electricity_meter_points?: RestMeterPoint[];
   gas_meter_points?: RestMeterPoint[];
 }
@@ -125,7 +128,8 @@ const toAgreements = (agreements: RestAgreement[] = []): Agreement[] =>
       tariffCode: a.tariff_code,
       productCode: productCodeFromTariff(a.tariff_code),
     }))
-    .sort((a, b) => Date.parse(b.validFrom) - Date.parse(a.validFrom));
+    .filter(a => !isVoidAgreement(a))
+    .sort(compareAgreementsNewestFirst);
 
 const toSupplyPoint = (mp: RestMeterPoint, type: EnergyType, propertyId: string, address: string): SupplyPoint => {
   const agreements = toAgreements(mp.agreements);
@@ -161,6 +165,8 @@ export const fetchAccount = async (
       return {
         id,
         address,
+        movedInAt: prop.moved_in_at ?? null,
+        movedOutAt: prop.moved_out_at ?? null,
         supplyPoints: [
           ...(prop.electricity_meter_points ?? []).map(mp => toSupplyPoint(mp, 'electricity', id, address)),
           ...(prop.gas_meter_points ?? []).map(mp => toSupplyPoint(mp, 'gas', id, address)),

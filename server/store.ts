@@ -1,13 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import type { Db } from './db';
-import type { EnergyType, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
+import type { EnergyInsight, EnergyType, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
+
+/** How long a stored Claude answer is kept. */
+export const INSIGHT_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
 
 export type RateType = 'standard' | 'day' | 'night';
 
 export interface Credentials {
   apiKey: string;
   accountNumber: string | null;
-  geminiApiKey: string | null;
+  anthropicApiKey: string | null;
+}
+
+/** Login for myenergi's API. `zappiSerial` is null to use the first zappi on the hub. */
+export interface MyEnergiCredentials {
+  serial: string;
+  apiKey: string;
+  zappiSerial: string | null;
 }
 
 export interface SyncRun {
@@ -37,10 +47,13 @@ export interface StoredRate {
 const SETTING = {
   apiKey: 'octopus_api_key',
   accountNumber: 'account_number',
-  geminiKey: 'gemini_api_key',
+  anthropicKey: 'anthropic_api_key',
   sessionSecret: 'session_secret',
   accountJson: 'account_json',
   accountFetchedAt: 'account_fetched_at',
+  myenergiSerial: 'myenergi_serial',
+  myenergiApiKey: 'myenergi_api_key',
+  myenergiZappiSerial: 'myenergi_zappi_serial',
 } as const;
 
 /** Typed access to the database. Everything the rest of the server reads or writes goes through here. */
@@ -82,6 +95,9 @@ export const createStore = (db: Db) => {
   const setSetting = (key: string, value: string): void => void setSettingStmt.run(key, value);
   const deleteSetting = (key: string): void => void deleteSettingStmt.run(key);
 
+  // Insights used to come from Gemini. Its key is no longer used, so don't keep it lying around unencrypted.
+  deleteSetting('gemini_api_key');
+
   const getState = (key: string): number | null => {
     const row = getStateStmt.get(key) as { value: number } | undefined;
     return row ? row.value : null;
@@ -119,23 +135,88 @@ export const createStore = (db: Db) => {
       return {
         apiKey,
         accountNumber: getSetting(SETTING.accountNumber),
-        geminiApiKey: getSetting(SETTING.geminiKey),
+        anthropicApiKey: getSetting(SETTING.anthropicKey),
       };
     },
 
-    getGeminiApiKey: (): string | null => getSetting(SETTING.geminiKey),
+    getAnthropicApiKey: (): string | null => getSetting(SETTING.anthropicKey),
 
-    saveCredentials(update: { apiKey?: string; accountNumber?: string | null; geminiApiKey?: string | null }): void {
+    saveCredentials(update: { apiKey?: string; accountNumber?: string | null; anthropicApiKey?: string | null }): void {
       transaction(() => {
         if (update.apiKey !== undefined) setSetting(SETTING.apiKey, update.apiKey);
         if (update.accountNumber !== undefined) {
           if (update.accountNumber) setSetting(SETTING.accountNumber, update.accountNumber);
           else deleteSetting(SETTING.accountNumber);
         }
-        if (update.geminiApiKey !== undefined) {
-          if (update.geminiApiKey) setSetting(SETTING.geminiKey, update.geminiApiKey);
-          else deleteSetting(SETTING.geminiKey);
+        if (update.anthropicApiKey !== undefined) {
+          if (update.anthropicApiKey) setSetting(SETTING.anthropicKey, update.anthropicApiKey);
+          else deleteSetting(SETTING.anthropicKey);
         }
+      });
+    },
+
+    getMyEnergiCredentials(): MyEnergiCredentials | null {
+      const serial = getSetting(SETTING.myenergiSerial);
+      const apiKey = getSetting(SETTING.myenergiApiKey);
+      if (!serial || !apiKey) return null;
+      return { serial, apiKey, zappiSerial: getSetting(SETTING.myenergiZappiSerial) };
+    },
+
+    /** Saves the myenergi login, or removes it when given null. Stored charging history is kept. */
+    saveMyEnergiCredentials(credentials: MyEnergiCredentials | null): void {
+      transaction(() => {
+        if (credentials) {
+          setSetting(SETTING.myenergiSerial, credentials.serial);
+          setSetting(SETTING.myenergiApiKey, credentials.apiKey);
+          if (credentials.zappiSerial) setSetting(SETTING.myenergiZappiSerial, credentials.zappiSerial);
+          else deleteSetting(SETTING.myenergiZappiSerial);
+        } else {
+          deleteSetting(SETTING.myenergiSerial);
+          deleteSetting(SETTING.myenergiApiKey);
+          deleteSetting(SETTING.myenergiZappiSerial);
+        }
+      });
+    },
+
+    /**
+     * Replaces one device's charging in [from, to) with `halfHours` (start ms → kWh) and records how
+     * far it has been downloaded, in one transaction. Replacing rather than upserting means a
+     * corrected download can also remove charging.
+     */
+    saveEvCharging(device: string, from: number, to: number, halfHours: Map<number, number>, coveredUntil: number): void {
+      transaction(() => {
+        db.prepare('DELETE FROM ev_charging WHERE device = ? AND start_at >= ? AND start_at < ?').run(device, from, to);
+        const insert = db.prepare('INSERT INTO ev_charging (device, start_at, kwh) VALUES (?, ?, ?)');
+        for (const [startAt, kwh] of halfHours) {
+          if (startAt >= from && startAt < to && kwh > 0) insert.run(device, startAt, kwh);
+        }
+        setState(`ev:${device}`, coveredUntil);
+      });
+    },
+
+    /** EV charging per half hour that starts in [from, to), summed over devices: start ms → kWh. */
+    evChargingBetween(from: number, to: number): Map<number, number> {
+      const rows = db
+        .prepare('SELECT start_at, SUM(kwh) AS kwh FROM ev_charging WHERE start_at >= ? AND start_at < ? GROUP BY start_at')
+        .all(from, to) as Array<{ start_at: number; kwh: number }>;
+      return new Map(rows.map(r => [Number(r.start_at), Number(r.kwh)]));
+    },
+
+    /** A stored Claude answer and when it was made, or null. */
+    getInsight(key: string): { insight: EnergyInsight; createdAt: number } | null {
+      const row = db.prepare('SELECT created_at, json FROM insights WHERE key = ?').get(key) as
+        | { created_at: number; json: string }
+        | undefined;
+      return row ? { insight: JSON.parse(row.json) as EnergyInsight, createdAt: Number(row.created_at) } : null;
+    },
+
+    /** Stores a Claude answer, and drops answers older than INSIGHT_KEEP_MS (they are for data long gone). */
+    saveInsight(key: string, insight: EnergyInsight, createdAt: number): void {
+      transaction(() => {
+        db.prepare('DELETE FROM insights WHERE created_at < ?').run(createdAt - INSIGHT_KEEP_MS);
+        db.prepare(
+          'INSERT INTO insights (key, created_at, json) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET created_at = excluded.created_at, json = excluded.json',
+        ).run(key, createdAt, JSON.stringify(insight));
       });
     },
 

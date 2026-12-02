@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, startSync, type ServerStatus } from '../api/client';
+import { splitProperties } from '../domain/portfolio';
 import type { EnergyType, GasUnit, PeriodSpec } from '../domain/types';
 import { STATUS_KEY, energyQueryKey, useAccount, useEnergyData, useInsights } from '../hooks/queries';
 import { useStoredState } from '../hooks/useStoredState';
 import { describePeriod } from '../ui/format';
-import { Icons } from '../ui/icons';
 import Dashboard from './dashboard/Dashboard';
 import EnergyTypeToggle from './EnergyTypeToggle';
 import NavBar from './NavBar';
@@ -25,11 +25,21 @@ const Spinner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
+const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
+  <button
+    onClick={onClick}
+    className="mt-3 bg-white text-red-700 border border-red-200 text-xs font-bold px-4 py-2 rounded-xl hover:bg-red-100 transition-colors"
+  >
+    Try again
+  </button>
+);
+
 const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, onSignOut }) => {
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<PeriodSpec>({ kind: 'latest', timeframe: '24h' });
   const [energyType, setEnergyType] = useState<EnergyType>('electricity');
   const [gasUnit, setGasUnit] = useStoredState<GasUnit>('octopus_insights_gas_unit', 'm3');
+  const [compareTo, setCompareTo] = useStoredState<'previous' | 'lastYear'>('octopus_insights_compare_to', 'previous');
 
   const { sync } = status;
   const syncedAt = sync.lastRun?.finishedAt ?? null;
@@ -50,7 +60,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
   const periodLabel = describePeriod(period, energy?.range ?? null);
   const energyKey = energyQueryKey(account?.number, syncedAt, energyType, period, gasUnit);
   const insightsQuery = useInsights(
-    status.geminiConfigured,
+    status.claudeConfigured,
     energyKey,
     energy,
     energyQuery.dataUpdatedAt,
@@ -60,14 +70,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
     periodLabel,
   );
 
-  const refresh = () => {
-    if (accountQuery.isError) accountQuery.refetch();
-    else energyQuery.refetch();
-  };
-
   const addresses = energy?.points.length
     ? [...new Set(energy.points.map(p => p.address))].join(' | ')
-    : account?.properties[0]?.address;
+    : account && (splitProperties(account, Date.now()).current[0] ?? account.properties[0])?.address;
 
   const downloading = sync.running && neverSynced;
 
@@ -83,7 +88,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
 
       <main className="max-w-7xl mx-auto px-6">
         {sync.running && (
-          <Notice tone="info" title="Syncing with Octopus">
+          <Notice tone="info" title="Syncing your data">
             <p>{sync.progress ?? 'Working...'}</p>
           </Notice>
         )}
@@ -109,6 +114,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
         {accountQuery.isError && !accountNotSynced && (
           <Notice tone="error" title="Couldn't load your account">
             <p>{accountQuery.error.message}</p>
+            <RetryButton onClick={() => accountQuery.refetch()} />
           </Notice>
         )}
 
@@ -124,7 +130,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               busy={energyQuery.isFetching}
               heading={
                 <>
-                  <h2 className="text-3xl font-bold text-slate-900">Live Insights</h2>
+                  <h2 className="text-3xl font-bold text-slate-900">Your Energy</h2>
                   <p className="text-slate-500 mt-1">
                     Supply Address: <span className="text-slate-900 font-semibold">{addresses}</span>
                   </p>
@@ -143,6 +149,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
             {energyQuery.isError && (
               <Notice tone="error" title="Couldn't load your usage">
                 <p>{energyQuery.error.message}</p>
+                <RetryButton onClick={() => energyQuery.refetch()} />
               </Notice>
             )}
 
@@ -164,10 +171,11 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
                   data={energy}
                   account={account}
                   energyType={energyType}
-                  timeframe={period.kind === 'latest' ? period.timeframe : 'custom'}
                   periodLabel={periodLabel}
+                  compareTo={compareTo}
+                  onCompareToChange={setCompareTo}
                   insights={{
-                    enabled: status.geminiConfigured,
+                    enabled: status.claudeConfigured,
                     loading: insightsQuery.isFetching,
                     data: insightsQuery.data,
                     error: insightsQuery.error?.message,
@@ -178,17 +186,6 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
           </>
         )}
       </main>
-
-      <div className="fixed bottom-6 right-6 z-50">
-        <button
-          onClick={refresh}
-          disabled={energyQuery.isFetching}
-          className="bg-slate-900 text-white p-4 rounded-2xl shadow-2xl hover:bg-slate-800 transition-all flex items-center space-x-2 active:scale-95 disabled:opacity-50"
-        >
-          <Icons.Zap className={`w-5 h-5 ${energyQuery.isFetching ? 'animate-pulse' : ''} text-pink-50`} />
-          <span className="font-bold">{energyQuery.isFetching ? 'Updating...' : 'Refresh Data'}</span>
-        </button>
-      </div>
     </div>
   );
 };

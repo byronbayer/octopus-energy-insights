@@ -19,8 +19,14 @@ const SettingsView: React.FC<SettingsViewProps> = ({ status, onSaved, onCancel }
   const [apiKey, setApiKey] = useState('');
   const initialAccountNumber = status?.accountNumber ?? '';
   const [accountNumber, setAccountNumber] = useState(initialAccountNumber);
-  const [geminiKey, setGeminiKey] = useState('');
-  const [removeGemini, setRemoveGemini] = useState(false);
+  const [anthropicKey, setAnthropicKey] = useState('');
+  const [removeAnthropic, setRemoveAnthropic] = useState(false);
+  const initialMyEnergiSerial = status?.myenergi?.serial ?? '';
+  const initialZappiSerial = status?.myenergi?.zappiSerial ?? '';
+  const [myenergiSerial, setMyEnergiSerial] = useState(initialMyEnergiSerial);
+  const [myenergiKey, setMyEnergiKey] = useState('');
+  const [zappiSerial, setZappiSerial] = useState(initialZappiSerial);
+  const [removeMyEnergi, setRemoveMyEnergi] = useState(false);
 
   const mutation = useMutation({
     mutationFn: (update: SettingsUpdate) => saveSettings(update),
@@ -33,8 +39,15 @@ const SettingsView: React.FC<SettingsViewProps> = ({ status, onSaved, onCancel }
     if (apiKey.trim()) update.octopusApiKey = apiKey.trim();
     // Only sent when edited, so a number the server discovered isn't saved as if it had been typed in.
     if (accountNumber.trim() !== initialAccountNumber) update.accountNumber = accountNumber.trim() || null;
-    if (removeGemini) update.geminiApiKey = null;
-    else if (geminiKey.trim()) update.geminiApiKey = geminiKey.trim();
+    if (removeAnthropic) update.anthropicApiKey = null;
+    else if (anthropicKey.trim()) update.anthropicApiKey = anthropicKey.trim();
+    if (removeMyEnergi) {
+      update.myenergiSerial = null;
+    } else {
+      if (myenergiSerial.trim() !== initialMyEnergiSerial) update.myenergiSerial = myenergiSerial.trim();
+      if (myenergiKey.trim()) update.myenergiApiKey = myenergiKey.trim();
+      if (zappiSerial.trim() !== initialZappiSerial) update.myenergiZappiSerial = zappiSerial.trim() || null;
+    }
     mutation.mutate(update);
   };
 
@@ -99,40 +112,107 @@ const SettingsView: React.FC<SettingsViewProps> = ({ status, onSaved, onCancel }
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="gemini-key" className="block text-sm font-semibold text-slate-300">
-              Gemini API Key <span className="font-normal text-slate-500">(optional)</span>
+            <label htmlFor="anthropic-key" className="block text-sm font-semibold text-slate-300">
+              Anthropic API Key <span className="font-normal text-slate-500">(optional)</span>
             </label>
             <p className="text-xs text-slate-500 mb-2">
               Turns on AI insights.{' '}
-              {status?.geminiConfigured ? 'A key is saved. Enter a new one to replace it.' : 'No key is saved.'}
+              {status?.claudeConfigured ? 'A key is saved. Enter a new one to replace it.' : 'No key is saved.'}
             </p>
             <input
-              id="gemini-key"
+              id="anthropic-key"
               type="password"
-              value={geminiKey}
+              value={anthropicKey}
               onChange={e => {
-                setGeminiKey(e.target.value);
-                setRemoveGemini(false);
+                setAnthropicKey(e.target.value);
+                setRemoveAnthropic(false);
               }}
-              disabled={removeGemini}
-              placeholder={status?.geminiConfigured ? 'Leave blank to keep the saved key' : 'Gemini API key'}
+              disabled={removeAnthropic}
+              placeholder={status?.claudeConfigured ? 'Leave blank to keep the saved key' : 'Anthropic API key'}
               autoComplete="off"
               className={`${inputClass} disabled:opacity-40`}
             />
-            {status?.geminiConfigured && (
+            {status?.claudeConfigured && (
               <label className="flex items-center space-x-2 pt-2 text-xs text-slate-400">
                 <input
                   type="checkbox"
-                  checked={removeGemini}
+                  checked={removeAnthropic}
                   onChange={e => {
-                    setRemoveGemini(e.target.checked);
-                    if (e.target.checked) setGeminiKey('');
+                    setRemoveAnthropic(e.target.checked);
+                    if (e.target.checked) setAnthropicKey('');
                   }}
                 />
-                <span>Remove the saved Gemini key</span>
+                <span>Remove the saved Anthropic key</span>
               </label>
             )}
           </div>
+
+          <fieldset className="space-y-3 border-t border-slate-700 pt-6">
+            <legend className="text-sm font-semibold text-slate-300">
+              Car charging: myenergi zappi <span className="font-normal text-slate-500">(optional)</span>
+            </legend>
+            <p className="text-xs text-slate-500">
+              Shows when the car charged. On Intelligent Drive Pack, that charging is left out of the cost. Use the hub's
+              serial number, or the zappi's own if it connects by Wi-Fi without a hub, and an API key from myenergi My
+              Account.
+              {status?.myenergi ? ' A key is saved. Leave it blank to keep it.' : ''}
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="myenergi-serial" className="block text-xs font-semibold text-slate-400">
+                  Hub serial number
+                </label>
+                <input
+                  id="myenergi-serial"
+                  type="text"
+                  inputMode="numeric"
+                  value={myenergiSerial}
+                  onChange={e => setMyEnergiSerial(e.target.value)}
+                  disabled={removeMyEnergi}
+                  placeholder="12345678"
+                  autoComplete="off"
+                  className={`${inputClass} disabled:opacity-40`}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="zappi-serial" className="block text-xs font-semibold text-slate-400">
+                  zappi serial <span className="font-normal text-slate-500">(if more than one)</span>
+                </label>
+                <input
+                  id="zappi-serial"
+                  type="text"
+                  inputMode="numeric"
+                  value={zappiSerial}
+                  onChange={e => setZappiSerial(e.target.value)}
+                  disabled={removeMyEnergi}
+                  placeholder="First zappi"
+                  autoComplete="off"
+                  className={`${inputClass} disabled:opacity-40`}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="myenergi-key" className="block text-xs font-semibold text-slate-400">
+                myenergi API key
+              </label>
+              <input
+                id="myenergi-key"
+                type="password"
+                value={myenergiKey}
+                onChange={e => setMyEnergiKey(e.target.value)}
+                disabled={removeMyEnergi}
+                placeholder={status?.myenergi ? 'Leave blank to keep the saved key' : 'myenergi API key'}
+                autoComplete="off"
+                className={`${inputClass} disabled:opacity-40`}
+              />
+            </div>
+            {status?.myenergi && (
+              <label className="flex items-center space-x-2 text-xs text-slate-400">
+                <input type="checkbox" checked={removeMyEnergi} onChange={e => setRemoveMyEnergi(e.target.checked)} />
+                <span>Stop downloading car charging (keeps what is already downloaded)</span>
+              </label>
+            )}
+          </fieldset>
 
           <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
             <p className="text-xs text-slate-400 leading-relaxed">
@@ -154,7 +234,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ status, onSaved, onCancel }
             className="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-4 rounded-xl shadow-lg shadow-pink-600/20 transition-all active:scale-[0.98] flex items-center justify-center space-x-2 disabled:opacity-60"
           >
             <span>
-              {mutation.isPending ? 'Checking with Octopus...' : configured ? 'Save settings' : 'Connect & start download'}
+              {mutation.isPending ? 'Checking your details...' : configured ? 'Save settings' : 'Connect & start download'}
             </span>
             <Icons.Zap className="w-4 h-4" />
           </button>

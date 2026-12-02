@@ -3,7 +3,7 @@ import type { EnergyInsight } from '../../domain/types';
 import { Icons } from '../../ui/icons';
 
 export interface InsightsState {
-  /** False when no Gemini key is configured. */
+  /** False when no Anthropic key is configured. */
   enabled: boolean;
   loading: boolean;
   data?: EnergyInsight;
@@ -26,13 +26,13 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
   if (!state.enabled) {
     body = (
       <p className="text-slate-400">
-        Add a Gemini API key in Settings to get AI insights.
+        Add a Anthropic API key in Settings to get AI insights.
       </p>
     );
   } else if (state.loading) {
     body = <SkeletonLines />;
   } else if (state.error) {
-    body = <p className="text-red-300">Couldn't get insights from Gemini: {state.error}</p>;
+    body = <p className="text-red-300">Couldn't get insights from Claude: {state.error}</p>;
   } else if (state.data) {
     body = (
       <div className="space-y-4">
@@ -50,6 +50,18 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
             <p className="font-bold text-green-400">{state.data.estimatedSavings}/mo</p>
           </div>
         </div>
+        {state.data.generatedAt && (
+          <p className="text-xs text-slate-500">
+            Written{' '}
+            {new Date(state.data.generatedAt).toLocaleString('en-GB', {
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+            . Claude is only asked again when the readings change.
+          </p>
+        )}
       </div>
     );
   } else {
@@ -62,7 +74,7 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
       <div className="relative z-10">
         <div className="flex items-center space-x-2 mb-4">
           <span className="bg-gradient-to-r from-pink-500 to-violet-500 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-widest">
-            Gemini AI Analyst
+            Claude AI Analyst
           </span>
           <h2 className="text-xl font-bold">Performance</h2>
         </div>

@@ -1,7 +1,8 @@
 import { allSupplyPoints } from '../src/domain/supplyPoints';
 import type { EnergyType, OctopusAccount, SupplyPoint } from '../src/domain/types';
+import { createMyEnergiClient, toHalfHours } from './myenergi';
 import { fetchAccount, fetchReadings, fetchTariffRates } from './octopus';
-import type { Store } from './store';
+import type { MyEnergiCredentials, Store } from './store';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -9,6 +10,11 @@ const DAY_MS = 24 * HOUR_MS;
 export const CHUNK_MS = 90 * DAY_MS;
 /** Late-arriving readings and rate corrections are picked up by re-fetching this much of what is stored. */
 export const OVERLAP_MS = 48 * HOUR_MS;
+/**
+ * The first EV charging download goes back at most this far. myenergi is asked for one day at a
+ * time, so all history could mean thousands of requests; this covers a year plus comparisons.
+ */
+export const EV_BACKFILL_MS = 400 * DAY_MS;
 
 export interface SyncOptions {
   /** The current time in ms. Tests pass a fixed clock. */
@@ -146,10 +152,56 @@ const syncRates = async (
   }
 };
 
+const startOfUtcDay = (ms: number): number => Math.floor(ms / DAY_MS) * DAY_MS;
+
+const dayLabel = (ms: number): string =>
+  new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** Downloads a zappi's charging, one UTC day at a time, from where the last run got to. */
+const syncEvCharging = async (
+  store: Store,
+  credentials: MyEnergiCredentials,
+  account: OctopusAccount,
+  now: number,
+  state: SyncProgress,
+  warnings: string[],
+): Promise<void> => {
+  try {
+    state.progress = 'Connecting to myenergi';
+    const client = createMyEnergiClient(credentials.serial, credentials.apiKey);
+    let zappi = credentials.zappiSerial;
+    if (!zappi) {
+      const first = (await client.zappiStatus())[0];
+      zappi = first ? String(first.sno) : null;
+    }
+    if (!zappi) {
+      warnings.push('No zappi was found on the myenergi hub.');
+      return;
+    }
+
+    const stored = store.getState(`ev:${zappi}`);
+    const electricityStarts = allSupplyPoints(account)
+      .filter(p => p.type === 'electricity' && !p.isExport)
+      .map(earliestStart)
+      .filter((t): t is number => t !== null);
+    const backfillFrom = Math.max(now - EV_BACKFILL_MS, electricityStarts.length ? Math.min(...electricityStarts) : -Infinity);
+    const start = startOfUtcDay(stored !== null ? stored - OVERLAP_MS : backfillFrom);
+
+    for (let day = start; day < now; day += DAY_MS) {
+      state.progress = `Downloading car charging from myenergi (${dayLabel(day)})`;
+      const records = await client.zappiMinutes(zappi, day);
+      store.saveEvCharging(zappi, day, day + DAY_MS, toHalfHours(records, day), Math.min(day + DAY_MS, now));
+    }
+  } catch (e) {
+    warnings.push(`Couldn't download car charging from myenergi: ${errorMessage(e)}`);
+  }
+};
+
 /**
  * Downloads everything new from Octopus into the database: the account, then readings for every
- * meter, then unit rates for every tariff. The first run fetches all history; later runs start 48
- * hours before what is already stored. Only one run happens at a time per store.
+ * meter, then unit rates for every tariff, then (if set up) EV charging from myenergi. The first run
+ * fetches all history; later runs start 48 hours before what is already stored. Only one run
+ * happens at a time per store.
  */
 export const runSync = async (store: Store, options: SyncOptions = {}): Promise<SyncOutcome> => {
   const clock = options.now ?? Date.now;
@@ -165,8 +217,12 @@ export const runSync = async (store: Store, options: SyncOptions = {}): Promise<
   const warnings: string[] = [];
   let fatal: string | null = null;
 
+  const myenergi = store.getMyEnergiCredentials();
+
   // Never let a key reach the stored history, even if an upstream error message were to echo one.
-  const secrets = [credentials.apiKey.trim(), credentials.geminiApiKey].filter((s): s is string => Boolean(s));
+  const secrets = [credentials.apiKey.trim(), credentials.anthropicApiKey, myenergi?.apiKey.trim()].filter(
+    (s): s is string => Boolean(s),
+  );
   const redact = (text: string): string => secrets.reduce((t, secret) => t.split(secret).join('[hidden]'), text);
 
   try {
@@ -178,6 +234,7 @@ export const runSync = async (store: Store, options: SyncOptions = {}): Promise<
     const now = clock();
     await syncReadings(store, credentials.apiKey, account, now, state, warnings);
     await syncRates(store, account, now, state, warnings);
+    if (myenergi) await syncEvCharging(store, myenergi, account, now, state, warnings);
   } catch (e) {
     fatal = errorMessage(e);
   }

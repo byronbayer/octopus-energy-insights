@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeTariffRates } from '../src/domain/pricing';
 import { agreement, rate, readings, supplyPoint } from '../src/domain/testData';
-import { getEnergyData, NoMeterPointsError, NotSyncedError } from './energy';
+import { getEnergyData, getHalfHourlyData, NoMeterPointsError, NotSyncedError } from './energy';
 import { accountOf, newStore, storeFlatRate, storeReadings } from './testHelpers';
 
 const VAR = 'E-1R-VAR-22-11-01-C';
@@ -41,7 +41,54 @@ describe('getEnergyData', () => {
     expect(result.slots[47].endAt).toBe('2026-11-30T00:00:00.000Z');
     expect(result.slots.every(s => s.kwh === 0.5 && s.cost === 10 && s.unitRate === 20)).toBe(true);
     expect(result.range).toEqual({ from: '2026-11-29T00:00:00.000Z', to: '2026-11-30T00:00:00.000Z' });
+    expect(result.bucket).toBe('half-hour');
+    expect(result.summary).toEqual({ totalKwh: 24, totalCost: 480, averageRate: 20, peakKwh: 0.5, halfHours: 48, baseloadKwh: 0.5 });
     expect(result.warnings).toEqual([]);
+  });
+
+  it('steps a preset back by whole windows from the newest stored reading', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings('2026-11-27T00:00:00Z', new Array(144).fill(0.5)));
+    storeFlatRate(store, VAR, 20);
+
+    const previous = getEnergyData(store, 'electricity', { ...latest24h, offset: 1 }, 'm3');
+    expect(previous.range).toEqual({ from: '2026-11-28T00:00:00.000Z', to: '2026-11-29T00:00:00.000Z' });
+    expect(previous.slots).toHaveLength(48);
+
+    const twoBack = getEnergyData(store, 'electricity', { ...latest24h, offset: 2 }, 'm3');
+    expect(twoBack.range).toEqual({ from: '2026-11-27T00:00:00.000Z', to: '2026-11-28T00:00:00.000Z' });
+
+    const beforeAnyData = getEnergyData(store, 'electricity', { ...latest24h, offset: 3 }, 'm3');
+    expect(beforeAnyData.range).toBeNull();
+    expect(beforeAnyData.slots).toEqual([]);
+  });
+
+  it('leaves stored car charging out of the cost on a Drive Pack tariff, for electricity only', () => {
+    const DRIVE_PACK = 'E-1R-IOG-KDP-VAR-25-04-10-B';
+    const point = supplyPoint({ id: 'IMPORT', agreements: [agreement(DRIVE_PACK, '2026-01-01T00:00:00Z')] });
+    const gas = supplyPoint({ id: 'GAS', type: 'gas', meters: [{ serialNumber: 'G' }], agreements: [agreement('G-1R-VAR-C', '2026-01-01T00:00:00Z')] });
+    const store = newStore();
+    store.saveAccount(accountOf(point, gas), 0);
+    storeReadings(store, point, 'S1', readings('2026-11-29T00:00:00Z', new Array(48).fill(1)));
+    storeReadings(store, gas, 'G', readings('2026-11-29T00:00:00Z', new Array(48).fill(1)));
+    storeFlatRate(store, DRIVE_PACK, 25);
+    storeFlatRate(store, 'G-1R-VAR-C', 6);
+    // The car took 0.75 kWh in each of the first four half hours.
+    const start = Date.parse('2026-11-29T00:00:00Z');
+    store.saveEvCharging('777', start, start + 86_400_000, new Map([0, 1, 2, 3].map(i => [start + i * 1_800_000, 0.75])), start);
+
+    const electricity = getEnergyData(store, 'electricity', latest24h, 'm3');
+    expect(electricity.summary).toEqual({ totalKwh: 48, totalCost: 25 * 45, averageRate: 25, peakKwh: 1, halfHours: 48, baseloadKwh: 1, evKwh: 3, includedKwh: 3, evValue: 75 });
+
+    // The four half hours make one session, covered by Drive Pack.
+    expect(electricity.charging).toEqual([
+      { startAt: '2026-11-29T00:00:00.000Z', endAt: '2026-11-29T02:00:00.000Z', kwh: 3, includedKwh: 3, valueAtUnitRate: 75 },
+    ]);
+
+    const gasData = getEnergyData(store, 'gas', latest24h, 'kwh');
+    expect(gasData.summary.evKwh).toBeUndefined();
+    expect(gasData.charging).toEqual([]);
   });
 
   it('returns no slots and no range when nothing is stored yet', () => {
@@ -50,9 +97,91 @@ describe('getEnergyData', () => {
     expect(getEnergyData(store, 'electricity', latest24h, 'm3')).toEqual({
       points: [importPoint],
       slots: [],
+      bucket: 'half-hour',
       range: null,
+      summary: { totalKwh: 0, totalCost: 0, averageRate: 0, peakKwh: 0, halfHours: 0, baseloadKwh: 0 },
+      comparisons: { previous: null, lastYear: null },
+      charging: [],
       warnings: [],
     });
+  });
+
+  it('groups a 7 day window by the hour and a 30 day window by the day', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings(new Date(2026, 10, 1).toISOString(), new Array(48 * 30).fill(0.5)));
+    storeFlatRate(store, VAR, 20);
+
+    const week = getEnergyData(store, 'electricity', { kind: 'latest', timeframe: '7d' }, 'm3');
+    expect(week.bucket).toBe('hour');
+    expect(week.slots).toHaveLength(7 * 24);
+    expect(week.slots.every(s => s.kwh === 1 && s.cost === 20 && s.unitRate === 20)).toBe(true);
+    expect(week.summary.totalKwh).toBe(7 * 24);
+    expect(week.summary.peakKwh).toBe(0.5); // still the busiest half hour
+
+    const month = getEnergyData(store, 'electricity', { kind: 'latest', timeframe: '30d' }, 'm3');
+    expect(month.bucket).toBe('day');
+    expect(month.slots.length).toBeGreaterThanOrEqual(30);
+    expect(month.slots.reduce((sum, s) => sum + s.kwh, 0)).toBeCloseTo(month.summary.totalKwh, 9);
+  });
+
+  it('chooses the bucket from the window that was asked for, not from the readings found', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings('2026-11-01T00:00:00Z', [1, 1]));
+    storeFlatRate(store, VAR, 20);
+
+    const result = getEnergyData(store, 'electricity', { kind: 'range', from: new Date(2026, 10, 1).toISOString(), to: new Date(2026, 10, 30, 23, 59, 59, 999).toISOString() }, 'm3');
+    expect(result.bucket).toBe('day');
+  });
+
+  it('prices the previous period and the same period a year earlier for comparison', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    // October: 2 kWh a half hour for a day. November: 1 kWh a half hour for a day. Last November: 3.
+    storeReadings(store, importPoint, 'S1', [
+      ...readings(new Date(2025, 10, 1).toISOString(), new Array(48).fill(3)),
+      ...readings(new Date(2026, 9, 1).toISOString(), new Array(48).fill(2)),
+      ...readings(new Date(2026, 10, 1).toISOString(), new Array(48).fill(1)),
+    ]);
+    storeFlatRate(store, VAR, 20);
+
+    const result = getEnergyData(store, 'electricity', { kind: 'range', from: new Date(2026, 10, 1).toISOString(), to: new Date(2026, 10, 30, 23, 59, 59, 999).toISOString() }, 'm3');
+
+    expect(result.summary.totalKwh).toBe(48);
+    expect(result.comparisons.previous?.range.from).toBe(new Date(2026, 9, 1).toISOString());
+    expect(result.comparisons.previous?.summary).toMatchObject({ totalKwh: 96, peakKwh: 2, totalCost: 96 * 20 });
+    expect(result.comparisons.lastYear?.range.from).toBe(new Date(2025, 10, 1).toISOString());
+    expect(result.comparisons.lastYear?.summary).toMatchObject({ totalKwh: 144, peakKwh: 3 });
+    expect(result.warnings).toEqual([]); // the earlier readings have no rates, but that is not reported
+  });
+
+  it('cuts a comparison to the length of the data when the period is still in progress', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', [
+      ...readings(new Date(2026, 9, 1).toISOString(), new Array(48 * 31).fill(1)), // all of October
+      ...readings(new Date(2026, 10, 1).toISOString(), new Array(48).fill(1)), // one day of November
+    ]);
+    storeFlatRate(store, VAR, 20);
+
+    const result = getEnergyData(store, 'electricity', { kind: 'range', from: new Date(2026, 10, 1).toISOString(), to: new Date(2026, 10, 30, 23, 59, 59, 999).toISOString() }, 'm3');
+
+    expect(result.summary.totalKwh).toBe(48);
+    // About one day of October, not the whole month.
+    expect(result.comparisons.previous?.summary.totalKwh).toBeGreaterThanOrEqual(46);
+    expect(result.comparisons.previous?.summary.totalKwh).toBeLessThanOrEqual(50);
+  });
+
+  it('has no comparison when there are no readings in the earlier window', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings(new Date(2026, 10, 1).toISOString(), new Array(48).fill(1)));
+    storeFlatRate(store, VAR, 20);
+
+    const result = getEnergyData(store, 'electricity', { kind: 'range', from: new Date(2026, 10, 1).toISOString(), to: new Date(2026, 10, 30, 23, 59, 59, 999).toISOString() }, 'm3');
+
+    expect(result.comparisons).toEqual({ previous: null, lastYear: null });
   });
 
   it('reports a warning instead of silently pricing at zero when no rates are stored', () => {
@@ -129,6 +258,24 @@ describe('getEnergyData', () => {
       expect(result.slots.some(s => s.startAt.startsWith('2026-10'))).toBe(false);
       expect(result.range).toEqual({ from: '2026-11-29T00:00:00.000Z', to: '2026-11-30T00:00:00.000Z' });
       expect(result.warnings).toEqual([]);
+    });
+
+    it("leaves out a previous home's point in a latest view that doesn't reach back to it", () => {
+      const oldHome = supplyPoint({
+        id: 'OLD-HOME',
+        meters: [{ serialNumber: 'O1' }],
+        agreements: [agreement(VAR, '2025-01-01T00:00:00Z', '2026-06-01T00:00:00Z')],
+      });
+      const store = newStore();
+      store.saveAccount(accountOf(oldHome, pointA), 0);
+      storeReadings(store, oldHome, 'O1', readings('2026-05-30T00:00:00Z', new Array(48).fill(2)));
+      storeReadings(store, pointA, 'A1', readings('2026-11-29T00:00:00Z', new Array(48).fill(1)));
+      storeFlatRate(store, VAR, 20);
+
+      expect(getEnergyData(store, 'electricity', latest24h, 'm3').points.map(p => p.id)).toEqual(['POINT-A']);
+      // A year reaches back to the old home, so it is included.
+      const year = getEnergyData(store, 'electricity', { kind: 'latest', timeframe: '12m' }, 'm3');
+      expect(year.points.map(p => p.id)).toEqual(['OLD-HOME', 'POINT-A']);
     });
 
     it('does not double count two meters on the same point that cover the same half hours', () => {
@@ -278,5 +425,27 @@ describe('getEnergyData', () => {
     const result = getEnergyData(store, 'electricity', latest24h, 'm3');
 
     expect(result.slots.map(s => s.unitRate)).toEqual([30, 10, 10]);
+  });
+});
+
+describe('getHalfHourlyData', () => {
+  it('returns half-hourly slots whatever the length of the window', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings(new Date(2026, 10, 1).toISOString(), new Array(48 * 30).fill(0.5)));
+    storeFlatRate(store, VAR, 20);
+
+    const result = getHalfHourlyData(store, 'electricity', { kind: 'latest', timeframe: '7d' }, 'm3');
+
+    expect(result.slots).toHaveLength(7 * 48);
+    expect(result.range).not.toBeNull();
+    expect(Object.keys(result).sort()).toEqual(['points', 'range', 'slots', 'warnings']);
+  });
+
+  it('fails in the same ways as getEnergyData', () => {
+    const store = newStore();
+    expect(() => getHalfHourlyData(store, 'electricity', latest24h, 'm3')).toThrow(NotSyncedError);
+    store.saveAccount(accountOf(importPoint), 0);
+    expect(() => getHalfHourlyData(store, 'gas', latest24h, 'm3')).toThrow(NoMeterPointsError);
   });
 });

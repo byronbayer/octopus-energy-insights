@@ -16,6 +16,15 @@ describe('energyQueryKey', () => {
     );
   });
 
+  it('differs between a preset and the same preset stepped back', () => {
+    expect(energyQueryKey('A-1', SYNC_A, 'electricity', latest24h, 'm3')).not.toEqual(
+      energyQueryKey('A-1', SYNC_A, 'electricity', { ...latest24h, offset: 1 }, 'm3'),
+    );
+    expect(energyQueryKey('A-1', SYNC_A, 'electricity', latest24h, 'm3')).toEqual(
+      energyQueryKey('A-1', SYNC_A, 'electricity', { ...latest24h, offset: 0 }, 'm3'),
+    );
+  });
+
   it('differs between two different ranges', () => {
     expect(energyQueryKey('A-1', SYNC_A, 'electricity', rangeA, 'm3')).not.toEqual(
       energyQueryKey('A-1', SYNC_A, 'electricity', rangeB, 'm3'),

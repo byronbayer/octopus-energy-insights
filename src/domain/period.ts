@@ -7,6 +7,8 @@ export const PRESET_HOURS: Record<PresetTimeFrame, number> = {
   '24h': 24,
   '7d': 7 * 24,
   '30d': 30 * 24,
+  '90d': 90 * 24,
+  '12m': 365 * 24,
 };
 
 /** Number of half-hourly readings in a preset window. */

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearOctopusSession } from './octopus';
-import { CHUNK_MS, getSyncProgress, OVERLAP_MS, runSync } from './sync';
+import { CHUNK_MS, EV_BACKFILL_MS, getSyncProgress, OVERLAP_MS, runSync } from './sync';
 import { json, newStore, stubFetch, type Call } from './testHelpers';
 
 const HALF_HOUR = 30 * 60 * 1000;
@@ -281,6 +281,109 @@ describe('runSync', () => {
     expect(JSON.stringify(store.allRuns())).not.toContain(SECRET_KEY);
     expect(store.lastFinishedRun()).toMatchObject({ ok: false });
     expect(getSyncProgress(store).running).toBe(false);
+  });
+
+  describe('EV charging from myenergi', () => {
+    const MYENERGI_KEY = 'myenergi-secret-key';
+    const DAY = 24 * 60 * 60 * 1000;
+
+    /** Octopus as above, plus a myenergi hub with one zappi that charges 1 kWh at 01:00 UTC every day. */
+    const withMyEnergi = (world: World, fail = false) => (url: URL, init: RequestInit) => {
+      if (!url.host.endsWith('myenergi.net')) return octopus(world)(url);
+      const auth = (init.headers as Record<string, string> | undefined)?.Authorization;
+      if (!auth) {
+        return Promise.resolve(
+          new Response('', { status: 401, headers: { 'www-authenticate': 'Digest realm="r", nonce="n", qop="auth"' } }),
+        );
+      }
+      if (fail) return json({}, 500);
+      if (url.pathname === '/cgi-jstatus-Z') return json({ zappi: [{ sno: 777 }] });
+      const [, y, m, d] = /^\/cgi-jday-Z777-(\d+)-(\d+)-(\d+)-/.exec(url.pathname)!.map(Number);
+      return json({ U777: [{ yr: y, mon: m, dom: d, hr: 1, h1b: 3_600_000 }, { yr: y, mon: m, dom: d, hr: 2, v1: 2400 }] });
+    };
+
+    const dayCalls = (calls: Call[]) => calls.filter(c => c.url.pathname.startsWith('/cgi-jday-'));
+
+    const configuredWithMyEnergi = () => {
+      const store = configured();
+      store.saveMyEnergiCredentials({ serial: '777', apiKey: MYENERGI_KEY, zappiSerial: null });
+      return store;
+    };
+
+    it('finds the zappi, then downloads each day from the first electricity agreement and stores half hours', async () => {
+      const calls = stubFetch(withMyEnergi(newWorld()));
+      const store = configuredWithMyEnergi();
+
+      expect(await runSync(store, clock(NOW))).toEqual({ started: true, ok: true, message: null });
+
+      // 1 Jan to 1 Dec inclusive is 335 days, one request each (the first also answers the challenge).
+      const days = dayCalls(calls).filter(c => (c.init.headers as Record<string, string>).Authorization);
+      expect(days).toHaveLength(335);
+      expect(days[0].url.pathname).toBe('/cgi-jday-Z777-2026-1-1-0-0-1440');
+      expect(days[334].url.pathname).toBe('/cgi-jday-Z777-2026-12-1-0-0-1440');
+
+      const charging = store.evChargingBetween(DATA_START, NOW);
+      expect(charging.size).toBe(335);
+      expect(charging.get(Date.parse('2026-06-15T01:00:00Z'))).toBeCloseTo(1);
+      expect(store.getState('ev:777')).toBe(NOW);
+    });
+
+    it('goes back at most EV_BACKFILL_MS on the first run', async () => {
+      const calls = stubFetch(
+        withMyEnergi(
+          newWorld({
+            account: restAccount({
+              importAgreements: [{ tariff_code: 'E-1R-VAR-22-11-01-C', valid_from: '2020-01-01T00:00:00Z', valid_to: null }],
+            }),
+          }),
+        ),
+      );
+      const store = configuredWithMyEnergi();
+      await runSync(store, clock(NOW));
+
+      const first = dayCalls(calls)[0].url.pathname;
+      const firstDay = new Date(Math.floor((NOW - EV_BACKFILL_MS) / DAY) * DAY);
+      expect(first).toBe(`/cgi-jday-Z777-${firstDay.getUTCFullYear()}-${firstDay.getUTCMonth() + 1}-${firstDay.getUTCDate()}-0-0-1440`);
+    });
+
+    it('starts later runs at the UTC day 48 hours before what is stored', async () => {
+      const calls = stubFetch(withMyEnergi(newWorld()));
+      const store = configuredWithMyEnergi();
+      await runSync(store, clock(NOW));
+      calls.length = 0;
+
+      await runSync(store, clock(NOW + DAY));
+
+      // Stored up to 1 Dec 12:00, so from 29 Nov 12:00, rounded down to the start of that day.
+      expect(dayCalls(calls).map(c => c.url.pathname)).toEqual([
+        '/cgi-jday-Z777-2026-11-29-0-0-1440',
+        '/cgi-jday-Z777-2026-11-30-0-0-1440',
+        '/cgi-jday-Z777-2026-12-1-0-0-1440',
+        '/cgi-jday-Z777-2026-12-2-0-0-1440',
+      ]);
+      expect(store.getState('ev:777')).toBe(NOW + DAY);
+    });
+
+    it('records a warning, keeps the Octopus data and hides the key when myenergi fails', async () => {
+      stubFetch(withMyEnergi(newWorld(), true));
+      const store = configuredWithMyEnergi();
+
+      const outcome = await runSync(store, clock(NOW));
+
+      expect(outcome).toEqual({
+        started: true,
+        ok: true,
+        message: "Couldn't download car charging from myenergi: myenergi returned HTTP 500.",
+      });
+      expect(store.getState('readings:IMPORT:21L123')).toBe(NOW);
+      expect(JSON.stringify(store.allRuns())).not.toContain(MYENERGI_KEY);
+    });
+
+    it('does not contact myenergi when it is not set up', async () => {
+      const calls = stubFetch(withMyEnergi(newWorld()));
+      await runSync(configured(), clock(NOW));
+      expect(calls.some(c => c.url.host.endsWith('myenergi.net'))).toBe(false);
+    });
   });
 
   it('runs one sync at a time and reports what it is doing', async () => {

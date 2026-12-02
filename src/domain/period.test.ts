@@ -16,6 +16,8 @@ describe('readingsInPreset', () => {
     expect(readingsInPreset('24h')).toBe(48);
     expect(readingsInPreset('7d')).toBe(336);
     expect(readingsInPreset('30d')).toBe(1440);
+    expect(readingsInPreset('90d')).toBe(4320);
+    expect(readingsInPreset('12m')).toBe(17520);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PricedSlot } from '../src/domain/types';
-import { analyzeConsumption, describeSlots } from './gemini';
+import { analyzeConsumption, buildInsightPrompt, describeSlots, insightCacheKey } from './claude';
 
 const HALF_HOUR = 30 * 60 * 1000;
 
@@ -48,13 +48,18 @@ describe('describeSlots', () => {
 });
 
 describe('analyzeConsumption', () => {
-  it('rejects with a clear message when no Gemini API key is given', async () => {
-    await expect(
-      analyzeConsumption('', {
-        slots: [slot('2026-11-30T10:00:00Z', 1, 20, 20)],
-        energyType: 'electricity',
-        periodLabel: 'today',
-      }),
-    ).rejects.toThrow('No Gemini API key');
+  it('rejects with a clear message when no Anthropic API key is given', async () => {
+    await expect(analyzeConsumption('', 'prompt')).rejects.toThrow('No Anthropic API key');
+  });
+});
+
+describe('insightCacheKey', () => {
+  it('is the same for the same prompt and different when the readings change', () => {
+    const request = { slots: [slot('2026-11-30T10:00:00Z', 1, 20, 20)], energyType: 'electricity' as const, periodLabel: 'today' };
+    const changed = { ...request, slots: [slot('2026-11-30T10:00:00Z', 2, 40, 20)] };
+    const key = insightCacheKey(buildInsightPrompt(request));
+    expect(insightCacheKey(buildInsightPrompt(request))).toBe(key);
+    expect(insightCacheKey(buildInsightPrompt(changed))).not.toBe(key);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
   });
 });

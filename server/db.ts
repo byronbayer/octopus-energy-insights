@@ -46,6 +46,23 @@ const MIGRATIONS: string[] = [
     message TEXT
   );
   `,
+  `
+  -- Energy into an EV charger (a myenergi zappi) per half hour, in kWh. Half hours with none are left out.
+  CREATE TABLE ev_charging (
+    device TEXT NOT NULL,
+    start_at INTEGER NOT NULL,
+    kwh REAL NOT NULL,
+    PRIMARY KEY (device, start_at)
+  );
+  `,
+  `
+  -- Claude's answers, keyed on a hash of the model and the exact prompt, so the same question isn't paid for twice.
+  CREATE TABLE insights (
+    key TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    json TEXT NOT NULL
+  );
+  `,
 ];
 
 const migrate = (db: Db): void => {

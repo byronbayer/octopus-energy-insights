@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeTariffRates } from './pricing';
 import { buildPricedSlots, dedupeReadings, summarise, toChartData } from './slots';
 import { agreement, rate, readings, supplyPoint } from './testData';
-import type { TariffRates } from './types';
+import type { Bucket, PricedSlot, TariffRates } from './types';
 
 const tariffMap = (...tariffs: TariffRates[]) => new Map(tariffs.map(t => [t.tariffCode, t]));
 
@@ -76,6 +76,63 @@ describe('buildPricedSlots', () => {
   });
 });
 
+describe('buildPricedSlots with EV charging', () => {
+  const DRIVE_PACK = 'E-1R-IOG-KDP-VAR-25-04-10-B';
+  const FLEXIBLE = 'E-1R-VAR-22-11-01-B';
+  const T0 = Date.parse('2026-11-12T00:00:00Z');
+  const ev = (...kwh: number[]) => new Map(kwh.map((k, i) => [T0 + i * 30 * 60 * 1000, k]));
+  const priced = (tariffCode: string, values: number[], charging: Map<number, number>) => {
+    const point = supplyPoint({ agreements: [agreement(tariffCode, '2026-01-01T00:00:00Z')] });
+    const tariff = makeTariffRates(tariffCode, { standard: [rate(25, '2026-01-01T00:00:00Z')] });
+    return buildPricedSlots([{ point, readings: readings('2026-11-12T00:00:00Z', values) }], tariffMap(tariff), charging);
+  };
+
+  it('leaves Drive Pack charging out of the cost but keeps it in the usage and the unit rate', () => {
+    const { slots } = priced(DRIVE_PACK, [4, 1], ev(3));
+    expect(slots).toEqual([
+      expect.objectContaining({ kwh: 4, cost: 25, unitRate: 25, evKwh: 3, includedKwh: 3 }),
+      { startAt: '2026-11-12T00:30:00.000Z', endAt: '2026-11-12T01:00:00.000Z', kwh: 1, cost: 25, unitRate: 25 },
+    ]);
+  });
+
+  it('marks charging but still charges for it on other tariffs', () => {
+    const { slots } = priced(FLEXIBLE, [4], ev(3));
+    expect(slots[0]).toEqual(expect.objectContaining({ kwh: 4, cost: 100, unitRate: 25, evKwh: 3 }));
+    expect(slots[0].includedKwh).toBeUndefined();
+  });
+
+  it('never counts more charging than the meter recorded', () => {
+    const { slots } = priced(DRIVE_PACK, [2], ev(2.5));
+    expect(slots[0]).toEqual(expect.objectContaining({ kwh: 2, cost: 0, unitRate: 25, evKwh: 2, includedKwh: 2 }));
+  });
+
+  it('counts charging once when two supply points have readings in the same half hour', () => {
+    const agreements = [agreement(DRIVE_PACK, '2026-01-01T00:00:00Z')];
+    const tariff = makeTariffRates(DRIVE_PACK, { standard: [rate(25, '2026-01-01T00:00:00Z')] });
+    const { slots } = buildPricedSlots(
+      [
+        { point: supplyPoint({ id: 'a', agreements }), readings: readings('2026-11-12T00:00:00Z', [2]) },
+        { point: supplyPoint({ id: 'b', agreements }), readings: readings('2026-11-12T00:00:00Z', [2]) },
+      ],
+      tariffMap(tariff),
+      ev(3),
+    );
+    expect(slots[0]).toEqual(expect.objectContaining({ kwh: 4, evKwh: 3, includedKwh: 3, cost: 25 }));
+  });
+
+  it('works the summary average rate out over the kWh that are charged for', () => {
+    const { slots } = priced(DRIVE_PACK, [4, 1], ev(3));
+    expect(summarise(slots)).toEqual({ totalKwh: 5, totalCost: 50, averageRate: 25, peakKwh: 4, halfHours: 2, baseloadKwh: 1, evKwh: 3, includedKwh: 3, evValue: 75 });
+  });
+
+  it('passes the car charging through to the chart data', () => {
+    const { slots } = priced(DRIVE_PACK, [4, 1], ev(3));
+    const [first, second] = toChartData(slots, 'half-hour');
+    expect(first).toEqual(expect.objectContaining({ consumption: 4, cost: 0.25, evKwh: 3, includedKwh: 3 }));
+    expect(second.evKwh).toBeUndefined();
+  });
+});
+
 describe('buildPricedSlots with an Economy 7 tariff', () => {
   it('prices night readings at the night rate and daytime readings at the day rate', () => {
     const code = 'E-2R-VAR-22-11-01-C';
@@ -99,15 +156,41 @@ describe('buildPricedSlots with an Economy 7 tariff', () => {
 });
 
 describe('toChartData', () => {
+  const slotOf = (start: Date, end: Date, kwh = 1, cost = 100, unitRate: number | null = 20): PricedSlot => ({
+    startAt: start.toISOString(),
+    endAt: end.toISOString(),
+    kwh,
+    cost,
+    unitRate,
+  });
+
   it('converts cost from pence to pounds and keeps an unknown rate as null', () => {
-    const chart = toChartData([
-      { startAt: '2026-11-30T00:00:00Z', endAt: '2026-11-30T00:30:00Z', kwh: 1.5, cost: 250, unitRate: 20 },
-      { startAt: '2026-11-30T00:30:00Z', endAt: '2026-11-30T01:00:00Z', kwh: 0.5, cost: 0, unitRate: null },
-    ]);
+    const chart = toChartData(
+      [
+        slotOf(new Date(2026, 10, 30, 0, 0), new Date(2026, 10, 30, 0, 30), 1.5, 250, 20),
+        slotOf(new Date(2026, 10, 30, 0, 30), new Date(2026, 10, 30, 1, 0), 0.5, 0, null),
+      ],
+      'half-hour',
+    );
     expect(chart.map(c => c.cost)).toEqual([2.5, 0]);
     expect(chart.map(c => c.consumption)).toEqual([1.5, 0.5]);
     expect(chart.map(c => c.unitRate)).toEqual([20, null]);
-    expect(chart.every(c => typeof c.time === 'string' && typeof c.fullDate === 'string')).toBe(true);
+    expect(chart.map(c => c.startAt)).toEqual([
+      new Date(2026, 10, 30, 0, 0).toISOString(),
+      new Date(2026, 10, 30, 0, 30).toISOString(),
+    ]);
+  });
+
+  it.each<[Bucket, Date, Date, string, string]>([
+    ['half-hour', new Date(2026, 10, 30, 14, 30), new Date(2026, 10, 30, 15, 0), '14:30', 'Mon 30 Nov, 14:30–15:00'],
+    ['hour', new Date(2026, 10, 30, 14, 0), new Date(2026, 10, 30, 15, 0), '30 Nov 14:00', 'Mon 30 Nov, 14:00–15:00'],
+    ['day', new Date(2026, 10, 30), new Date(2026, 11, 1), '30 Nov', 'Mon 30 Nov 2026'],
+    ['week', new Date(2026, 10, 30), new Date(2026, 11, 7), '30 Nov', 'Week from Mon 30 Nov 2026'],
+    ['month', new Date(2026, 10, 1), new Date(2026, 11, 1), 'Nov 2026', 'November 2026'],
+  ])('labels a %s bucket for the axis and the tooltip', (bucket, start, end, axisLabel, tooltipLabel) => {
+    const [chart] = toChartData([slotOf(start, end)], bucket);
+    expect(chart.axisLabel).toBe(axisLabel);
+    expect(chart.tooltipLabel).toBe(tooltipLabel);
   });
 });
 
@@ -117,7 +200,7 @@ describe('summarise', () => {
       { startAt: '', endAt: '', kwh: 1, cost: 10, unitRate: 10 },
       { startAt: '', endAt: '', kwh: 3, cost: 90, unitRate: 30 },
     ]);
-    expect(summary).toEqual({ totalKwh: 4, totalCost: 100, averageRate: 25, peakKwh: 3 });
+    expect(summary).toEqual({ totalKwh: 4, totalCost: 100, averageRate: 25, peakKwh: 3, halfHours: 2, baseloadKwh: 1 });
   });
 
   it('leaves half hours with no known rate out of the average rate', () => {
@@ -128,7 +211,15 @@ describe('summarise', () => {
     expect(summary.averageRate).toBe(20);
   });
 
+  it('takes the always-on use as a quiet half hour of the house alone, ignoring the odd near-zero reading', () => {
+    const house = [0, 0.2, 0.2, 0.2, 0.25, 0.3, 0.5, 0.8, 1.2, 2, 3];
+    const slots: PricedSlot[] = house.map(kwh => ({ startAt: '', endAt: '', kwh, cost: 0, unitRate: 25 }));
+    // The car charging on top of a quiet half hour doesn't count towards it.
+    slots[1] = { ...slots[1], kwh: 7.2, evKwh: 7 };
+    expect(summarise(slots).baseloadKwh).toBe(0.2);
+  });
+
   it('copes with no data', () => {
-    expect(summarise([])).toEqual({ totalKwh: 0, totalCost: 0, averageRate: 0, peakKwh: 0 });
+    expect(summarise([])).toEqual({ totalKwh: 0, totalCost: 0, averageRate: 0, peakKwh: 0, halfHours: 0, baseloadKwh: 0 });
   });
 });

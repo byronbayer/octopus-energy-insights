@@ -8,8 +8,9 @@ export default defineConfig({
     // Fail loudly instead of sharing a port. Use `npm run dev:web -- --host` to open it to the network.
     port: 5173,
     strictPort: true,
-    // In development the API runs as a separate server (npm run dev:server).
-    proxy: { '/api': 'http://localhost:8080' },
+    // In development the API runs as a separate server (npm run dev:server). It follows PORT, so
+    // `PORT=8081 npm run dev` can run alongside the Docker container on 8080.
+    proxy: { '/api': `http://localhost:${process.env.PORT || 8080}` },
   },
   build: {
     outDir: 'dist/client',

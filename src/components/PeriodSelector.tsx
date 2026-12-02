@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import DatePicker from 'react-datepicker';
 import { dayRange, monthBounds, shiftDayRange, shiftMonth } from '../domain/period';
-import type { PeriodSpec, TimeFrame } from '../domain/types';
+import type { PeriodSpec, PresetTimeFrame } from '../domain/types';
 import { Icons } from '../ui/icons';
 
 interface PeriodSelectorProps {
@@ -14,7 +14,22 @@ interface PeriodSelectorProps {
   controls?: React.ReactNode;
 }
 
-const TABS: TimeFrame[] = ['24h', '7d', '30d', 'custom'];
+type Tab = PresetTimeFrame | 'month' | 'range';
+
+const TABS: Tab[] = ['24h', '7d', '30d', '90d', '12m', 'month', 'range'];
+
+const TAB_LABELS: Partial<Record<Tab, string>> = { month: 'Month', range: 'Range' };
+
+const tabLabel = (tab: Tab): string => TAB_LABELS[tab] ?? tab.toUpperCase();
+
+/** "24 hours", "7 days"… for the prev/next button titles. */
+const PRESET_LENGTHS: Record<PresetTimeFrame, string> = {
+  '24h': '24 hours',
+  '7d': '7 days',
+  '30d': '30 days',
+  '90d': '90 days',
+  '12m': '12 months',
+};
 
 const inputClass = (invalid: boolean) =>
   `block w-full bg-slate-50 border ${
@@ -33,17 +48,22 @@ const DateField: React.FC<{ label: string; children: React.ReactNode; className?
   </div>
 );
 
-const NavButton: React.FC<{ direction: 'prev' | 'next'; title: string; disabled: boolean; onClick: () => void }> = ({
-  direction,
-  title,
-  disabled,
-  onClick,
-}) => (
+const NavButton: React.FC<{
+  direction: 'prev' | 'next';
+  title: string;
+  disabled: boolean;
+  onClick: () => void;
+  /** Smaller, to sit beside the timeframe tabs. */
+  compact?: boolean;
+}> = ({ direction, title, disabled, onClick, compact }) => (
   <button
     onClick={onClick}
     disabled={disabled}
     title={title}
-    className="bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-50 flex items-center justify-center rounded-xl transition-all h-[46px] w-[46px]"
+    aria-label={title}
+    className={`bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-50 flex items-center justify-center rounded-xl transition-all ${
+      compact ? 'h-[42px] w-[42px] border border-slate-200' : 'h-[46px] w-[46px]'
+    }`}
   >
     {direction === 'prev' ? <Icons.ChevronLeft className="w-5 h-5" /> : <Icons.ChevronRight className="w-5 h-5" />}
   </button>
@@ -55,7 +75,7 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
   const [startDate, setStartDate] = useState<Date | null>(() => monthBounds(new Date()).start);
   const [endDate, setEndDate] = useState<Date | null>(() => monthBounds(new Date()).end);
 
-  const activeTab: TimeFrame = period.kind === 'latest' ? period.timeframe : 'custom';
+  const activeTab: Tab = period.kind === 'latest' ? period.timeframe : customMode;
   const isInvalidRange = !!startDate && !!endDate && startDate > endDate;
   const rangeIncomplete = !startDate || !endDate || isInvalidRange;
 
@@ -69,12 +89,27 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
     return { start, end };
   };
 
-  const handleTab = (tab: TimeFrame) => {
-    if (tab !== 'custom') {
+  const handleTab = (tab: Tab) => {
+    if (tab === 'month') {
+      setCustomMode('month');
+      if (selectedMonth) {
+        const { start, end } = selectMonth(selectedMonth);
+        showRange(start, end);
+      }
+    } else if (tab === 'range') {
+      setCustomMode('range');
+      if (startDate && endDate && !isInvalidRange) showRange(startDate, endDate);
+    } else {
       onChange({ kind: 'latest', timeframe: tab });
-    } else if (startDate && endDate && !isInvalidRange) {
-      showRange(startDate, endDate);
     }
+  };
+
+  const presetOffset = period.kind === 'latest' ? (period.offset ?? 0) : 0;
+
+  const movePreset = (by: -1 | 1) => {
+    if (period.kind !== 'latest') return;
+    const offset = Math.max(0, presetOffset - by);
+    onChange(offset > 0 ? { kind: 'latest', timeframe: period.timeframe, offset } : { kind: 'latest', timeframe: period.timeframe });
   };
 
   const moveMonth = (by: -1 | 1) => {
@@ -111,38 +146,44 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
         <div>{heading}</div>
         <div className="flex flex-wrap items-center gap-3">
           {controls}
-          <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
-            {TABS.map(tab => (
-              <button
-                key={tab}
-                onClick={() => handleTab(tab)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                  activeTab === tab ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {tab === 'custom' ? 'Custom' : tab.toUpperCase()}
-              </button>
-            ))}
+          <div className="flex items-center gap-3">
+            {period.kind === 'latest' && (
+              <NavButton
+                compact
+                direction="prev"
+                title={`Previous ${PRESET_LENGTHS[period.timeframe]}`}
+                disabled={busy}
+                onClick={() => movePreset(-1)}
+              />
+            )}
+            <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
+              {TABS.map(tab => (
+                <button
+                  key={tab}
+                  onClick={() => handleTab(tab)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    activeTab === tab ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tabLabel(tab)}
+                </button>
+              ))}
+            </div>
+            {period.kind === 'latest' && (
+              <NavButton
+                compact
+                direction="next"
+                title={presetOffset > 0 ? `Next ${PRESET_LENGTHS[period.timeframe]}` : 'Already showing the latest data'}
+                disabled={busy || presetOffset === 0}
+                onClick={() => movePreset(1)}
+              />
+            )}
           </div>
         </div>
       </div>
 
-      {activeTab === 'custom' && (
+      {period.kind === 'range' && (
         <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
-          <div className="flex space-x-2 mb-4">
-            {(['month', 'range'] as const).map(mode => (
-              <button
-                key={mode}
-                onClick={() => setCustomMode(mode)}
-                className={`text-xs px-4 py-2 rounded-full font-bold transition-colors ${
-                  customMode === mode ? 'bg-pink-100 text-pink-600' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                }`}
-              >
-                {mode === 'month' ? 'By Month' : 'Exact Range'}
-              </button>
-            ))}
-          </div>
-
           {customMode === 'month' ? (
             <div className="flex flex-wrap items-end gap-6">
               <DateField label="Select Month" className="max-w-[320px]">

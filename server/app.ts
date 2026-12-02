@@ -4,12 +4,13 @@ import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import type { EnergyData, EnergyType, GasUnit, OctopusAccount, PeriodSpec, PresetTimeFrame } from '../src/domain/types';
+import type { EnergyType, GasUnit, OctopusAccount, PeriodSpec, PresetTimeFrame } from '../src/domain/types';
 import { createAuth, requireSession } from './auth';
-import { getEnergyData, NoMeterPointsError, NotSyncedError } from './energy';
-import { analyzeConsumption } from './gemini';
+import { getEnergyData, getHalfHourlyData, NoMeterPointsError, NotSyncedError } from './energy';
+import { analyzeConsumption, buildInsightPrompt, insightCacheKey } from './claude';
+import { createMyEnergiClient, MyEnergiAuthError } from './myenergi';
 import { fetchAccount } from './octopus';
-import type { Store } from './store';
+import type { MyEnergiCredentials, Store } from './store';
 import { getSyncProgress, runSync } from './sync';
 
 export interface AppDeps {
@@ -25,11 +26,13 @@ export interface AppDeps {
   /** The address used to rate-limit sign-in attempts. */
   getClientIp?: (c: Context) => string;
   now?: () => number;
+  /** Asks Claude for insights. Defaults to the real API call. */
+  analyze?: typeof analyzeConsumption;
 }
 
 const ENERGY_TYPES: readonly string[] = ['electricity', 'gas'];
 const GAS_UNITS: readonly string[] = ['m3', 'kwh'];
-const PRESETS: readonly string[] = ['24h', '7d', '30d'];
+const PRESETS: readonly string[] = ['24h', '7d', '30d', '90d', '12m'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,15 +53,31 @@ const parseTypeAndUnit = (
   return { type: typeInput as EnergyType, gasUnit: gasUnit as GasUnit };
 };
 
-/** Reads the query string of /api/energy: a preset `period`, or `from` and `to`. */
+/** The most windows a preset can step back: 12m steps go back 50 years, which is plenty. */
+const MAX_OFFSET = 5000;
+
+/** A preset offset: a whole number from 0 to MAX_OFFSET, or null when it is not one. */
+const parseOffset = (value: unknown): number | null => {
+  if (value === undefined) return 0;
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_OFFSET ? n : null;
+};
+
+/** A preset period, leaving `offset` out when it is 0 so the latest window looks the same as before. */
+const presetPeriod = (timeframe: PresetTimeFrame, offset: number): PeriodSpec =>
+  offset > 0 ? { kind: 'latest', timeframe, offset } : { kind: 'latest', timeframe };
+
+/** Reads the query string of /api/energy: a preset `period` (with an optional `offset`), or `from` and `to`. */
 const parseEnergyQuery = (
   query: Record<string, string | undefined>,
 ): { type: EnergyType; gasUnit: GasUnit; period: PeriodSpec } | { error: string } => {
   const base = parseTypeAndUnit(query.type, query.gasUnit);
   if ('error' in base) return base;
   if (query.period !== undefined) {
-    if (!PRESETS.includes(query.period)) return { error: 'period must be "24h", "7d" or "30d".' };
-    return { ...base, period: { kind: 'latest', timeframe: query.period as PresetTimeFrame } };
+    if (!PRESETS.includes(query.period)) return { error: 'period must be "24h", "7d", "30d", "90d" or "12m".' };
+    const offset = parseOffset(query.offset);
+    if (offset === null) return { error: `offset must be a whole number from 0 to ${MAX_OFFSET}.` };
+    return { ...base, period: presetPeriod(query.period as PresetTimeFrame, offset) };
   }
   const period = parsePeriodSpec({ kind: 'range', from: query.from, to: query.to });
   if (!period) return { error: 'Give either period, or both from and to as ISO dates with from before to.' };
@@ -69,7 +88,8 @@ const parseEnergyQuery = (
 const parsePeriodSpec = (value: unknown): PeriodSpec | null => {
   if (!isRecord(value)) return null;
   if (value.kind === 'latest' && typeof value.timeframe === 'string' && PRESETS.includes(value.timeframe)) {
-    return { kind: 'latest', timeframe: value.timeframe as PresetTimeFrame };
+    const offset = parseOffset(value.offset);
+    return offset === null ? null : presetPeriod(value.timeframe as PresetTimeFrame, offset);
   }
   if (value.kind === 'range' && isIsoDate(value.from) && isIsoDate(value.to) && Date.parse(value.from) < Date.parse(value.to)) {
     return { kind: 'range', from: value.from, to: value.to };
@@ -83,6 +103,58 @@ export const hintFor = (apiKey: string): string => {
   return `${prefix}…${apiKey.slice(-4)}`;
 };
 
+const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === 'string';
+const isOptionalNullableString = (value: unknown): boolean => value === null || isOptionalString(value);
+
+/**
+ * Works out the myenergi login a settings request asks for: unchanged (undefined), removed (null),
+ * or new credentials. Blank fields keep what is saved, as with the Octopus key.
+ */
+const resolveMyEnergiUpdate = (
+  body: Record<string, unknown>,
+  current: MyEnergiCredentials | null,
+): { credentials: MyEnergiCredentials | null | undefined } | { error: string } => {
+  const { myenergiSerial, myenergiApiKey, myenergiZappiSerial } = body;
+  if (!isOptionalNullableString(myenergiSerial)) return { error: 'myenergiSerial must be a string or null.' };
+  if (!isOptionalString(myenergiApiKey)) return { error: 'myenergiApiKey must be a string.' };
+  if (!isOptionalNullableString(myenergiZappiSerial)) return { error: 'myenergiZappiSerial must be a string or null.' };
+
+  if (myenergiSerial === null) return { credentials: null };
+  if (myenergiSerial === undefined && myenergiApiKey === undefined && myenergiZappiSerial === undefined) {
+    return { credentials: undefined };
+  }
+
+  const serial = (myenergiSerial as string | undefined)?.trim() || current?.serial;
+  const apiKey = (myenergiApiKey as string | undefined)?.trim() || current?.apiKey;
+  const zappiSerial =
+    myenergiZappiSerial === undefined ? (current?.zappiSerial ?? null) : (myenergiZappiSerial as string | null)?.trim() || null;
+  if (!serial || !apiKey) return { error: 'Enter both the myenergi serial number and API key.' };
+  if (!/^\d+$/.test(serial) || (zappiSerial !== null && !/^\d+$/.test(zappiSerial))) {
+    return { error: 'myenergi serial numbers are digits only.' };
+  }
+  return { credentials: { serial, apiKey, zappiSerial } };
+};
+
+const sameMyEnergi = (a: MyEnergiCredentials | null, b: MyEnergiCredentials | null): boolean =>
+  a?.serial === b?.serial && a?.apiKey === b?.apiKey && a?.zappiSerial === b?.zappiSerial;
+
+/** Checks a myenergi login works and has the zappi to read. Returns an error message, or null. */
+const checkMyEnergi = async (credentials: MyEnergiCredentials): Promise<string | null> => {
+  try {
+    const zappis = await createMyEnergiClient(credentials.serial, credentials.apiKey).zappiStatus();
+    if (zappis.length === 0) return 'No zappi was found on this myenergi hub.';
+    if (credentials.zappiSerial && !zappis.some(z => String(z.sno) === credentials.zappiSerial)) {
+      return `There is no zappi ${credentials.zappiSerial} on this myenergi hub.`;
+    }
+    return null;
+  } catch (e) {
+    if (e instanceof MyEnergiAuthError) {
+      return `${e.message} If your zappi connects by Wi-Fi without a hub, use the zappi's own serial number.`;
+    }
+    return `Couldn't reach myenergi: ${message(e).split(credentials.apiKey).join('[hidden]')}`;
+  }
+};
+
 const defaultClientIp = (c: Context): string => {
   try {
     return getConnInfo(c).remote.address ?? 'unknown';
@@ -94,6 +166,7 @@ const defaultClientIp = (c: Context): string => {
 export const createApp = (deps: AppDeps): Hono => {
   const { store } = deps;
   const now = deps.now ?? Date.now;
+  const analyze = deps.analyze ?? analyzeConsumption;
   const auth = createAuth({
     username: deps.username,
     password: deps.password,
@@ -112,11 +185,14 @@ export const createApp = (deps: AppDeps): Hono => {
     const last = store.lastFinishedRun();
     const progress = getSyncProgress(store);
     const next = deps.nextRunAt?.() ?? null;
+    const myenergi = store.getMyEnergiCredentials();
     return {
       configured: credentials !== null,
       accountNumber: credentials?.accountNumber ?? store.getAccount()?.number ?? null,
       apiKeyHint: credentials ? hintFor(credentials.apiKey) : null,
-      geminiConfigured: Boolean(credentials?.geminiApiKey),
+      claudeConfigured: Boolean(credentials?.anthropicApiKey),
+      // Serial numbers aren't secret; the API key never leaves the server.
+      myenergi: myenergi ? { serial: myenergi.serial, zappiSerial: myenergi.zappiSerial } : null,
       sync: {
         running: progress.running,
         progress: progress.progress,
@@ -188,16 +264,20 @@ export const createApp = (deps: AppDeps): Hono => {
     const body = await readJson(c);
     if (!body) return c.json({ error: 'The request body must be a JSON object.' }, 400);
 
-    const { octopusApiKey, accountNumber, geminiApiKey } = body;
+    const { octopusApiKey, accountNumber, anthropicApiKey } = body;
     if (octopusApiKey !== undefined && typeof octopusApiKey !== 'string') {
       return c.json({ error: 'octopusApiKey must be a string.' }, 400);
     }
     if (accountNumber !== undefined && accountNumber !== null && typeof accountNumber !== 'string') {
       return c.json({ error: 'accountNumber must be a string or null.' }, 400);
     }
-    if (geminiApiKey !== undefined && geminiApiKey !== null && typeof geminiApiKey !== 'string') {
-      return c.json({ error: 'geminiApiKey must be a string or null.' }, 400);
+    if (anthropicApiKey !== undefined && anthropicApiKey !== null && typeof anthropicApiKey !== 'string') {
+      return c.json({ error: 'anthropicApiKey must be a string or null.' }, 400);
     }
+
+    const currentMyEnergi = store.getMyEnergiCredentials();
+    const myenergiUpdate = resolveMyEnergiUpdate(body, currentMyEnergi);
+    if ('error' in myenergiUpdate) return c.json({ error: myenergiUpdate.error }, 400);
 
     const current = store.getCredentials();
     // A blank key means "keep the one I have", which is what the settings form sends.
@@ -221,11 +301,19 @@ export const createApp = (deps: AppDeps): Hono => {
       }
     }
 
+    // Likewise for myenergi, only when its details changed.
+    const newMyEnergi = myenergiUpdate.credentials;
+    if (newMyEnergi && !sameMyEnergi(newMyEnergi, currentMyEnergi)) {
+      const problem = await checkMyEnergi(newMyEnergi);
+      if (problem) return c.json({ error: problem }, 400);
+    }
+
     store.saveCredentials({
       apiKey: newKey,
       accountNumber: newAccountNumber,
-      geminiApiKey: geminiApiKey === undefined ? undefined : geminiApiKey?.trim() || null,
+      anthropicApiKey: anthropicApiKey === undefined ? undefined : anthropicApiKey?.trim() || null,
     });
+    if (newMyEnergi !== undefined) store.saveMyEnergiCredentials(newMyEnergi);
     if (account) store.saveAccount(account, now());
 
     triggerSync();
@@ -245,10 +333,10 @@ export const createApp = (deps: AppDeps): Hono => {
     return c.json(account);
   });
 
-  /** The energy data, or the HTTP response to send when there is none to give yet. */
-  const loadEnergy = (c: Context, type: EnergyType, period: PeriodSpec, gasUnit: GasUnit): EnergyData | Response => {
+  /** The result of `load`, or the HTTP response to send when there is none to give yet. */
+  const loadEnergy = <T>(c: Context, load: () => T): T | Response => {
     try {
-      return getEnergyData(store, type, period, gasUnit);
+      return load();
     } catch (e) {
       if (e instanceof NotSyncedError) return c.json({ error: e.message }, 409);
       if (e instanceof NoMeterPointsError) return c.json({ error: e.message }, 404);
@@ -260,7 +348,7 @@ export const createApp = (deps: AppDeps): Hono => {
     const view = parseEnergyQuery(c.req.query());
     if ('error' in view) return c.json({ error: view.error }, 400);
 
-    const result = loadEnergy(c, view.type, view.period, view.gasUnit);
+    const result = loadEnergy(c, () => getEnergyData(store, view.type, view.period, view.gasUnit));
     return result instanceof Response ? result : c.json(result);
   });
 
@@ -276,23 +364,28 @@ export const createApp = (deps: AppDeps): Hono => {
       return c.json({ error: 'periodLabel must be a short piece of text.' }, 400);
     }
 
-    const geminiKey = store.getGeminiApiKey();
-    if (!geminiKey) return c.json({ error: 'Add a Gemini API key in Settings to get insights.' }, 400);
+    const anthropicKey = store.getAnthropicApiKey();
+    if (!anthropicKey) return c.json({ error: 'Add a Anthropic API key in Settings to get insights.' }, 400);
 
     const { type, gasUnit } = view;
-    const energy = loadEnergy(c, type, period, gasUnit);
+    const energy = loadEnergy(c, () => getHalfHourlyData(store, type, period, gasUnit));
     if (energy instanceof Response) return energy;
     if (energy.slots.length === 0) return c.json({ error: 'There are no readings to analyse.' }, 400);
 
+    // The same readings and question get the stored answer, so reloading the page costs nothing.
+    // New readings change the prompt, and so the key.
+    const prompt = buildInsightPrompt({ slots: energy.slots, energyType: type, periodLabel: body.periodLabel });
+    const key = insightCacheKey(prompt);
+    const stored = store.getInsight(key);
+    if (stored) return c.json({ ...stored.insight, generatedAt: new Date(stored.createdAt).toISOString() });
+
     try {
-      const insight = await analyzeConsumption(geminiKey, {
-        slots: energy.slots,
-        energyType: type,
-        periodLabel: body.periodLabel,
-      });
-      return c.json(insight);
+      const insight = await analyze(anthropicKey, prompt);
+      const createdAt = now();
+      store.saveInsight(key, insight, createdAt);
+      return c.json({ ...insight, generatedAt: new Date(createdAt).toISOString() });
     } catch (e) {
-      return c.json({ error: message(e).split(geminiKey).join('[hidden]') }, 502);
+      return c.json({ error: message(e).split(anthropicKey).join('[hidden]') }, 502);
     }
   });
 

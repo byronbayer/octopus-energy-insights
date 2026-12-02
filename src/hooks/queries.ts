@@ -6,7 +6,7 @@ const MINUTE = 60 * 1000;
 const STATUS_POLL_MS = 3000;
 
 const periodKey = (period: PeriodSpec): string =>
-  period.kind === 'latest' ? period.timeframe : `${period.from}/${period.to}`;
+  period.kind === 'latest' ? `${period.timeframe}-${period.offset ?? 0}` : `${period.from}/${period.to}`;
 
 export const SESSION_KEY = ['session'] as const;
 export const STATUS_KEY = ['status'] as const;
@@ -64,11 +64,11 @@ export const useEnergyData = (
   });
 
 /**
- * Gemini insights for the energy data on screen. Keyed on the energy query and when its data last
+ * Claude insights for the energy data on screen. Keyed on the energy query and when its data last
  * changed, so a refresh asks again and an old answer never shows against new data.
  */
 export const useInsights = (
-  geminiConfigured: boolean,
+  claudeConfigured: boolean,
   energyKey: readonly unknown[],
   energy: EnergyData | undefined,
   dataUpdatedAt: number,
@@ -80,7 +80,7 @@ export const useInsights = (
   useQuery({
     queryKey: ['insights', ...energyKey, dataUpdatedAt],
     queryFn: ({ signal }) => getInsights(energyType, gasUnit, period, periodLabel, signal),
-    enabled: geminiConfigured && Boolean(energy?.slots.length),
+    enabled: claudeConfigured && Boolean(energy?.slots.length),
     staleTime: Infinity,
     retry: false,
   });

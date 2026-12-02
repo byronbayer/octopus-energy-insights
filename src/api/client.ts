@@ -12,15 +12,24 @@ export interface ServerStatus {
   accountNumber: string | null;
   /** A masked form of the stored Octopus key, e.g. `sk_live_…abcd`. The key itself never reaches the browser. */
   apiKeyHint: string | null;
-  geminiConfigured: boolean;
+  claudeConfigured: boolean;
+  /** The saved myenergi serial numbers, or null when car charging isn't set up. The key is never sent. */
+  myenergi: { serial: string; zappiSerial: string | null } | null;
   sync: SyncStatus;
 }
 
-/** Fields left out are left unchanged. `null` (or an empty string) clears the account number or Gemini key. */
+/**
+ * Fields left out are left unchanged. `null` (or an empty string) clears the account number or
+ * Anthropic key. `myenergiSerial: null` removes the myenergi login; a blank `myenergiApiKey` keeps
+ * the saved one.
+ */
 export interface SettingsUpdate {
   octopusApiKey?: string;
   accountNumber?: string | null;
-  geminiApiKey?: string | null;
+  anthropicApiKey?: string | null;
+  myenergiSerial?: string | null;
+  myenergiApiKey?: string;
+  myenergiZappiSerial?: string | null;
 }
 
 /** An error response from the server. `status` is the HTTP status code. */
@@ -81,6 +90,7 @@ export const getEnergy = (type: EnergyType, period: PeriodSpec, gasUnit: GasUnit
   const params = new URLSearchParams({ type, gasUnit });
   if (period.kind === 'latest') {
     params.set('period', period.timeframe);
+    if (period.offset) params.set('offset', String(period.offset));
   } else {
     params.set('from', period.from);
     params.set('to', period.to);

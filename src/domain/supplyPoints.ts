@@ -9,7 +9,14 @@ export const isTwoRateTariff = (tariffCode: string): boolean => /^E-2R-/i.test(t
 /** Export tariffs (e.g. Outgoing Octopus) pay for exported energy rather than charge for imported energy. */
 export const isExportTariff = (tariffCode: string): boolean => /OUTGOING|EXPORT/i.test(tariffCode);
 
-export const allSupplyPoints = (account: OctopusAccount): SupplyPoint[] =>
+/**
+ * Tariffs that come with Intelligent Drive Pack, e.g. "E-1R-IOG-KDP-VAR-25-04-10-B" ("Flexible
+ * Octopus + Intelligent Drive Pack"). A monthly subscription pays for the car's charging, so those
+ * kWh aren't charged at the unit rate.
+ */
+export const isDrivePackTariff = (tariffCode: string): boolean => /-KDP-/i.test(tariffCode);
+
+export const allSupplyPoints =(account: OctopusAccount): SupplyPoint[] =>
   account.properties.flatMap(p => p.supplyPoints);
 
 const agreementEnd = (a: Agreement): number => (a.validTo ? Date.parse(a.validTo) : Infinity);
