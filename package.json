@@ -13,7 +13,9 @@
     "test": "node scripts/vitest.mjs run",
     "test:watch": "node scripts/vitest.mjs",
     "probe:dispatches": "node --env-file-if-exists=.env --import tsx scripts/probe-dispatches.ts",
-    "probe:zappi": "node --env-file-if-exists=.env --import tsx scripts/probe-zappi.ts"
+    "probe:zappi": "node --env-file-if-exists=.env --import tsx scripts/probe-zappi.ts",
+    "demo": "node --import tsx scripts/demo.ts",
+    "screenshots": "node --import tsx scripts/screenshots.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
@@ -30,6 +32,7 @@
     "concurrently": "^10.0.7",
     "date-fns": "4.1.0",
     "esbuild": "^0.28.2",
+    "playwright-core": "^1.65.2",
     "postcss": "^8.5.34",
     "react": "18.3.1",
     "react-datepicker": "7.5.0",
