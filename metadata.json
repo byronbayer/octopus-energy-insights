@@ -1,6 +1,6 @@
 {
   "name": "Octopus Energy Insights",
-  "description": "A sophisticated energy dashboard that fetches real-time consumption data from Octopus Energy's GraphQL API and uses Claude to provide intelligent insights and usage optimization tips.",
+  "description": "A self-hosted dashboard for Octopus Energy smart meter data. A small server downloads half-hourly usage and unit rates into SQLite on a schedule, and the web app shows usage and cost by period, car charging from a myenergi zappi with Intelligent Drive Pack pricing, and AI insights from Claude.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
