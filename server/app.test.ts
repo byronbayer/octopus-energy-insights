@@ -241,7 +241,7 @@ describe('settings and status', () => {
       apiKeyHint: 'sk_live_…wxyz',
       claudeConfigured: true,
     });
-    expect(calls[0].url.href).toBe('https://api.octopus.energy/v1/accounts/A-1234/');
+    expect(calls[0].url.href).toBe('https://api.oegb-kraken.energy/v1/accounts/A-1234/');
     expect(triggerSync).toHaveBeenCalledTimes(1);
     expect(store.getCredentials()).toEqual({ apiKey: OCTOPUS_KEY, accountNumber: 'A-1234', anthropicApiKey: ANTHROPIC_KEY });
 

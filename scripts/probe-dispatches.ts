@@ -11,7 +11,7 @@ import { fetchAccount, fetchReadings } from '../server/octopus';
 import type { SupplyPoint } from '../src/domain/types';
 import { loadSavedOctopusSettings } from './appDb';
 
-const GRAPHQL_URL = 'https://api.octopus.energy/v1/graphql/';
+const GRAPHQL_URL = 'https://api.oegb-kraken.energy/v1/graphql/';
 
 const graphql = async <T>(query: string, variables: object = {}, token?: string): Promise<T> => {
   const response = await fetch(GRAPHQL_URL, {

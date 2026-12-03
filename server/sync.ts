@@ -8,8 +8,12 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 /** Octopus is asked for at most this much at a time, so a long backfill is made of many small requests. */
 export const CHUNK_MS = 90 * DAY_MS;
-/** Late-arriving readings and rate corrections are picked up by re-fetching this much of what is stored. */
-export const OVERLAP_MS = 48 * HOUR_MS;
+/**
+ * Open-ended tariffs are asked for rates this far past the time of the sync, as Agile and similar
+ * tariffs publish tomorrow's rates today. Only rates up to the time of the sync count as stored, so
+ * the next sync asks for the rest again and picks up anything published since.
+ */
+export const RATES_LOOKAHEAD_MS = 48 * HOUR_MS;
 /**
  * The first EV charging download goes back at most this far. myenergi is asked for one day at a
  * time, so all history could mean thousands of requests; this covers a year plus comparisons.
@@ -96,13 +100,22 @@ const syncReadings = async (
   state: SyncProgress,
   warnings: string[],
 ): Promise<void> => {
+  const keyOf = (point: SupplyPoint, serial: string): string => `readings:${point.id}:${serial}`;
+  const newestOf = (keys: string[]): number | null =>
+    keys.reduce<number | null>((newest, key) => {
+      const value = store.getState(key);
+      return value !== null && (newest === null || value > newest) ? value : newest;
+    }, null);
+  const everyKey = allSupplyPoints(account).flatMap(p => p.meters.map(m => keyOf(p, m.serialNumber)));
+
   for (const point of allSupplyPoints(account)) {
     const earliest = earliestStart(point);
     for (const meter of point.meters) {
       const serial = meter.serialNumber;
-      const stateKey = `readings:${point.id}:${serial}`;
+      const stateKey = keyOf(point, serial);
       const stored = store.getState(stateKey);
-      const start = stored !== null ? stored - OVERLAP_MS : earliest;
+      // Only what is new: from the end of the newest stored reading.
+      const start = stored ?? earliest;
       if (start === null) {
         warnings.push(`Skipped meter ${serial}: its supply point has no agreements to start from.`);
         continue;
@@ -119,6 +132,15 @@ const syncReadings = async (
           });
           store.saveReadings(point.id, serial, point.type, readings, stateKey);
         }
+
+        // A meter that was replaced, or never sent readings, would otherwise be searched again from
+        // its last reading (or its first agreement) on every sync. Once it has been searched, count
+        // it as done up to the newest reading of the meter that took over from it: the other meters
+        // on its supply point, or, if it never had a reading, any meter on the account.
+        const own = store.getState(stateKey);
+        const others = newestOf(point.meters.filter(m => m.serialNumber !== serial).map(m => keyOf(point, m.serialNumber)));
+        const reference = own === null ? (others ?? newestOf(everyKey)) : others;
+        if (reference !== null && (own === null || reference > own)) store.setState(stateKey, Math.min(reference, now));
       } catch (e) {
         warnings.push(`Couldn't download readings for meter ${serial}: ${errorMessage(e)}`);
       }
@@ -134,17 +156,18 @@ const syncRates = async (
   warnings: string[],
 ): Promise<void> => {
   for (const [tariffCode, plan] of planTariffs(account)) {
-    // Agile and similar tariffs publish tomorrow's rates today, so an open-ended agreement looks ahead.
-    const end = plan.to ?? now + OVERLAP_MS;
+    const end = plan.to ?? now + RATES_LOOKAHEAD_MS;
     const covered = store.getState(`rates:${tariffCode}`);
-    const start = covered !== null ? Math.max(plan.from, covered - OVERLAP_MS) : plan.from;
+    // Older versions counted the look-ahead as stored, so never start after now.
+    const start = covered !== null ? Math.max(plan.from, Math.min(covered, now)) : plan.from;
 
     try {
       for (let from = start; from < end; from += CHUNK_MS) {
         const to = Math.min(from + CHUNK_MS, end);
         state.progress = `Downloading unit rates for tariff ${tariffCode} (${monthLabel(from)})`;
         const rates = await fetchTariffRates(tariffCode, plan.type, new Date(from).toISOString(), new Date(to).toISOString());
-        store.saveRates(rates, to);
+        // Rates after now may not be published yet, so the next sync asks for them again.
+        store.saveRates(rates, Math.min(to, now));
       }
     } catch (e) {
       warnings.push(`Couldn't download unit rates for tariff ${tariffCode}: ${errorMessage(e)}`);
@@ -185,7 +208,8 @@ const syncEvCharging = async (
       .map(earliestStart)
       .filter((t): t is number => t !== null);
     const backfillFrom = Math.max(now - EV_BACKFILL_MS, electricityStarts.length ? Math.min(...electricityStarts) : -Infinity);
-    const start = startOfUtcDay(stored !== null ? stored - OVERLAP_MS : backfillFrom);
+    // myenergi is asked for whole days, so only a day the last sync got part of is asked for again.
+    const start = startOfUtcDay(stored ?? backfillFrom);
 
     for (let day = start; day < now; day += DAY_MS) {
       state.progress = `Downloading car charging from myenergi (${dayLabel(day)})`;

@@ -30,7 +30,7 @@ const stubFetch = (handler: (url: URL, init: RequestInit) => Promise<Response>) 
 const header = (call: Call, name: string): string | undefined =>
   (call.init.headers as Record<string, string> | undefined)?.[name];
 
-const GRAPHQL = 'https://api.octopus.energy/v1/graphql/';
+const GRAPHQL = 'https://api.oegb-kraken.energy/v1/graphql/';
 
 /** Handles the two GraphQL calls; anything else gets the REST body. */
 const authedHandler =
@@ -96,7 +96,7 @@ describe('fetchAccount', () => {
     await fetchAccount('sk_test', ' a-1234 ');
 
     expect(calls).toHaveLength(1);
-    expect(calls[0].url.href).toBe('https://api.octopus.energy/v1/accounts/A-1234/');
+    expect(calls[0].url.href).toBe('https://api.oegb-kraken.energy/v1/accounts/A-1234/');
     expect(calls[0].init.method).toBeUndefined();
     expect(header(calls[0], 'Authorization')).toBe(`Basic ${btoa('sk_test:')}`);
   });
@@ -164,7 +164,7 @@ describe('fetchAccount', () => {
     expect(String(calls[1].init.body)).toContain('accounts');
     expect(header(calls[1], 'Authorization')).toBe('tok-abc');
 
-    expect(calls[2].url.href).toBe('https://api.octopus.energy/v1/accounts/A-DISCOVERED/');
+    expect(calls[2].url.href).toBe('https://api.oegb-kraken.energy/v1/accounts/A-DISCOVERED/');
     expect(header(calls[2], 'Authorization')).toBe(`Basic ${btoa('sk_test:')}`);
   });
 
@@ -210,6 +210,13 @@ describe('fetchAccount', () => {
       await expect(fetchAccount('sk_test', 'A-1')).rejects.toThrow('Not found.');
     });
 
+    it('adds the message from an error list to the HTTP status', async () => {
+      stubFetch(() => json({ errors: [{ message: 'This API address has changed.' }] }, 410));
+      await expect(fetchAccount('sk_test', 'A-1')).rejects.toThrow(
+        'Octopus API returned HTTP 410: This API address has changed.',
+      );
+    });
+
     it('falls back to the HTTP status when the error body is not JSON', async () => {
       stubFetch(() => Promise.resolve(new Response('<html>Server error</html>', { status: 500 })));
       await expect(fetchAccount('sk_test', 'A-1')).rejects.toThrow('Octopus API returned HTTP 500.');
@@ -229,7 +236,7 @@ describe('fetchReadings', () => {
     const calls = stubFetch(url =>
       url.searchParams.get('page') === '2'
         ? json({ next: null, results: page2 })
-        : json({ next: `https://api.octopus.energy${url.pathname}?page=2`, results: page1 }),
+        : json({ next: `https://api.oegb-kraken.energy${url.pathname}?page=2`, results: page1 }),
     );
 
     const result = await fetchReadings('sk_test', elecPoint, 'SER1', {
@@ -257,7 +264,7 @@ describe('fetchReadings', () => {
   it('fetches only the first page for the latest N readings', async () => {
     const data = readings('2026-11-29T00:00:00Z', new Array(48).fill(0.25));
     const calls = stubFetch(() =>
-      json({ next: 'https://api.octopus.energy/v1/should-not-be-called', results: toRest(data) }),
+      json({ next: 'https://api.oegb-kraken.energy/v1/should-not-be-called', results: toRest(data) }),
     );
 
     const result = await fetchReadings('sk_test', gasPoint, 'GAS1', { kind: 'latest', count: 48 });

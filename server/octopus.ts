@@ -3,8 +3,11 @@ import { makeTariffRates } from '../src/domain/pricing';
 import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
 import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
 
-const GRAPHQL_URL = 'https://api.octopus.energy/v1/graphql/';
-const REST_URL = 'https://api.octopus.energy/v1';
+// Octopus moved its API from api.octopus.energy in late 2026. The old address now answers some
+// requests with HTTP 410 and a pointer here.
+const API_URL = 'https://api.oegb-kraken.energy/v1';
+const GRAPHQL_URL = `${API_URL}/graphql/`;
+const REST_URL = API_URL;
 const TOKEN_LIFETIME_MS = 55 * 60 * 1000;
 const MAX_CONSUMPTION_PAGE = 25000;
 const MAX_RATES_PAGE = 1500;
@@ -23,8 +26,14 @@ const basicAuth = (apiKey: string): string => `Basic ${btoa(`${cleanKey(apiKey)}
 const getJson = async <T>(url: string, init: RequestInit = {}): Promise<T> => {
   const response = await fetch(url, init);
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}) as { detail?: string });
-    throw new Error(body?.detail || `Octopus API returned HTTP ${response.status}.`);
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: string;
+      errors?: { message?: string }[];
+    };
+    // REST errors carry `detail`; some newer ones use GraphQL's `errors` list instead.
+    if (body?.detail) throw new Error(body.detail);
+    const reason = body?.errors?.[0]?.message;
+    throw new Error(`Octopus API returned HTTP ${response.status}${reason ? `: ${reason}` : '.'}`);
   }
   return response.json() as Promise<T>;
 };

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearOctopusSession } from './octopus';
-import { CHUNK_MS, EV_BACKFILL_MS, getSyncProgress, OVERLAP_MS, runSync } from './sync';
+import { CHUNK_MS, EV_BACKFILL_MS, getSyncProgress, RATES_LOOKAHEAD_MS, runSync } from './sync';
 import { json, newStore, stubFetch, type Call } from './testHelpers';
 
 const HALF_HOUR = 30 * 60 * 1000;
@@ -156,8 +156,8 @@ describe('runSync', () => {
       const varCalls = rateCalls.filter(c => c.url.pathname.includes('/E-1R-VAR-22-11-01-C/'));
       expect(varCalls).toHaveLength(4);
       expect(varCalls[0].url.searchParams.get('period_from')).toBe('2026-01-01T00:00:00.000Z');
-      expect(varCalls[3].url.searchParams.get('period_to')).toBe(iso(NOW + OVERLAP_MS));
-      expect(store.getState('rates:E-1R-VAR-22-11-01-C')).toBe(NOW + OVERLAP_MS);
+      expect(varCalls[3].url.searchParams.get('period_to')).toBe(iso(NOW + RATES_LOOKAHEAD_MS));
+      expect(store.getState('rates:E-1R-VAR-22-11-01-C')).toBe(NOW);
       expect(store.ratesOverlapping('G-1R-VAR-22-11-01-C', NOW, NOW + 1)).toHaveLength(1);
 
       // The account is stored for the dashboard.
@@ -170,14 +170,14 @@ describe('runSync', () => {
   });
 
   describe('later runs', () => {
-    it('start 48 hours before what is stored, and upsert re-fetched readings without duplicates', async () => {
+    it('download only what is new since the last run', async () => {
       const world = newWorld();
       const calls = stubFetch(octopus(world));
       const store = configured();
       await runSync(store, clock(NOW));
       const before = store.countReadings();
 
-      // Six hours later; Octopus has corrected the last two days and added six new hours.
+      // Six hours later Octopus has six new hours, marked with a different value.
       const later = NOW + 6 * 60 * 60 * 1000;
       world.dataEnd = later;
       world.value = 2;
@@ -187,24 +187,62 @@ describe('runSync', () => {
       expect(outcome).toMatchObject({ started: true, ok: true });
       const importCalls = consumptionCalls(calls, 'IMPORT');
       expect(importCalls).toHaveLength(1);
-      expect(importCalls[0].url.searchParams.get('period_from')).toBe(iso(NOW - OVERLAP_MS));
+      expect(importCalls[0].url.searchParams.get('period_from')).toBe(iso(NOW));
       expect(importCalls[0].url.searchParams.get('period_to')).toBe(iso(later));
 
-      // 12 new half hours per meter; the 96 re-fetched ones replaced the old rows.
+      // 12 new half hours per meter, and nothing already stored was asked for again.
       expect(store.countReadings()).toBe(before + 3 * 12);
-      const recent = store.readingsBetween('IMPORT', NOW - OVERLAP_MS, later);
-      expect(recent).toHaveLength(96 + 12);
+      const recent = store.readingsBetween('IMPORT', NOW, later);
+      expect(recent).toHaveLength(12);
       expect(recent.every(r => r.value === 2)).toBe(true);
-      expect(store.readingsBetween('IMPORT', NOW - OVERLAP_MS - HALF_HOUR, NOW - OVERLAP_MS)[0].value).toBe(1);
+      expect(store.readingsBetween('IMPORT', NOW - HALF_HOUR, NOW)[0].value).toBe(1);
       expect(store.getState('readings:IMPORT:21L123')).toBe(later);
 
-      // Rates are fetched again from where they were covered until, less 48 hours.
+      // Rates are fetched from the time of the last run, as later ones may not have been published then.
       const varCalls = calls.filter(c => c.url.pathname.includes('/E-1R-VAR-22-11-01-C/'));
       expect(varCalls).toHaveLength(1);
       expect(varCalls[0].url.searchParams.get('period_from')).toBe(iso(NOW));
-      expect(varCalls[0].url.searchParams.get('period_to')).toBe(iso(later + OVERLAP_MS));
+      expect(varCalls[0].url.searchParams.get('period_to')).toBe(iso(later + RATES_LOOKAHEAD_MS));
       expect(store.ratesOverlapping('E-1R-VAR-22-11-01-C', later, later + 1)).toHaveLength(1);
       expect(store.allRuns().map(r => r.ok)).toEqual([true, true]);
+    });
+
+    it('search meters with no new readings only once, without skipping a meter that is behind', async () => {
+      const account = restAccount() as { properties: { electricity_meter_points: { meters: unknown[] }[]; gas_meter_points: unknown[] }[] };
+      // A replaced meter on the import point, and a gas point whose meter never sent anything.
+      account.properties[0].electricity_meter_points[0].meters.push({ serial_number: 'OLD1' });
+      account.properties[0].gas_meter_points.push({
+        mprn: 'GAS2',
+        agreements: [{ tariff_code: 'G-1R-VAR-22-11-01-C', valid_from: '2026-03-01T00:00:00Z', valid_to: null }],
+        meters: [{ serial_number: 'G2' }],
+      });
+      const world = newWorld({ account });
+      const exportEnd = NOW - 24 * 60 * 60 * 1000;
+      world.override = url => {
+        if (!url.pathname.includes('/consumption/')) return undefined;
+        if (url.pathname.includes('/OLD1/') || url.pathname.includes('/G2/')) return json({ next: null, results: [] });
+        // The export meter's readings arrive a day later than the others.
+        if (url.pathname.includes('/EXP1/')) return octopus({ ...world, dataEnd: exportEnd, override: undefined })(url);
+        return undefined;
+      };
+      const calls = stubFetch(octopus(world));
+      const store = configured();
+
+      await runSync(store, clock(NOW));
+      expect(store.getState('readings:IMPORT:OLD1')).toBe(NOW);
+      expect(store.getState('readings:GAS2:G2')).toBe(NOW);
+      // The export meter has no other meter to go by, so it stays where its own readings end.
+      expect(store.getState('readings:EXPORT:EXP1')).toBeLessThanOrEqual(exportEnd);
+
+      calls.length = 0;
+      const later = NOW + 6 * 60 * 60 * 1000;
+      await runSync(store, clock(later));
+      const from = (mpan: string, serial: string) =>
+        consumptionCalls(calls, mpan).filter(c => c.url.pathname.includes(`/${serial}/`)).map(c => c.url.searchParams.get('period_from'));
+      expect(from('IMPORT', 'OLD1')).toEqual([iso(NOW)]);
+      expect(from('GAS2', 'G2')).toEqual([iso(NOW)]);
+      expect(from('EXPORT', 'EXP1')).toHaveLength(1);
+      expect(Date.parse(from('EXPORT', 'EXP1')[0]!)).toBeLessThanOrEqual(exportEnd);
     });
 
     it('resume an interrupted backfill from the last chunk that was saved', async () => {
@@ -233,7 +271,7 @@ describe('runSync', () => {
       await runSync(store, clock(NOW));
 
       const importCalls = consumptionCalls(calls, 'IMPORT');
-      expect(importCalls[0].url.searchParams.get('period_from')).toBe(iso(firstChunkEnd - OVERLAP_MS));
+      expect(importCalls[0].url.searchParams.get('period_from')).toBe(iso(firstChunkEnd));
       expect(importCalls[importCalls.length - 1].url.searchParams.get('period_to')).toBe(iso(NOW));
       expect(store.getState('readings:IMPORT:21L123')).toBe(NOW);
       expect(store.readingsBetween('IMPORT', DATA_START, NOW + 1)).toHaveLength((NOW - DATA_START) / HALF_HOUR);
@@ -346,7 +384,7 @@ describe('runSync', () => {
       expect(first).toBe(`/cgi-jday-Z777-${firstDay.getUTCFullYear()}-${firstDay.getUTCMonth() + 1}-${firstDay.getUTCDate()}-0-0-1440`);
     });
 
-    it('starts later runs at the UTC day 48 hours before what is stored', async () => {
+    it('starts later runs at the UTC day the last run got part of', async () => {
       const calls = stubFetch(withMyEnergi(newWorld()));
       const store = configuredWithMyEnergi();
       await runSync(store, clock(NOW));
@@ -354,10 +392,8 @@ describe('runSync', () => {
 
       await runSync(store, clock(NOW + DAY));
 
-      // Stored up to 1 Dec 12:00, so from 29 Nov 12:00, rounded down to the start of that day.
+      // Stored up to 1 Dec 12:00, so the whole of 1 Dec is asked for again, then 2 Dec.
       expect(dayCalls(calls).map(c => c.url.pathname)).toEqual([
-        '/cgi-jday-Z777-2026-11-29-0-0-1440',
-        '/cgi-jday-Z777-2026-11-30-0-0-1440',
         '/cgi-jday-Z777-2026-12-1-0-0-1440',
         '/cgi-jday-Z777-2026-12-2-0-0-1440',
       ]);
