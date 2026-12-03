@@ -8,7 +8,7 @@ A self-hosted dashboard for Octopus Energy smart meter data. A small server down
 
 ![The dashboard: usage, spend and car charging tiles above a chart of daily usage, with the car's charging stacked on the rest of the house](docs/screenshots/dashboard.png)
 
-All screenshots use the demo's made-up data (`npm run demo`; see [Develop](#develop)).
+All screenshots use the demo's made-up data (`pnpm demo`; see [Develop](#develop)).
 
 ## Contents
 
@@ -266,30 +266,30 @@ With an Anthropic API key set, the dashboard asks Claude to analyse the period o
 
 ## Develop
 
-Requires Node.js 26 or later (the server uses the built-in `node:sqlite`).
+Requires Node.js 26 or later (the server uses the built-in `node:sqlite`) and [pnpm](https://pnpm.io/installation) 12. The exact pnpm version is pinned in `package.json`.
 
-1. Install dependencies: `npm install`
+1. Install dependencies: `pnpm install`. Only esbuild may run an install script; `pnpm-workspace.yaml` lists it. pnpm stops if a new dependency needs one, and `pnpm approve-builds` adds it to the list.
 2. Copy `.env.example` to `.env` and set `APP_PASSWORD`.
-3. Start the server and the web app together: `npm run dev`, then open http://localhost:5173. The web app proxies `/api` to the server on port 8080. If the Docker container already has 8080, run `PORT=8081 npm run dev` (in PowerShell, `$env:PORT=8081; npm run dev`) and both move to 8081.
+3. Start the server and the web app together: `pnpm dev`, then open http://localhost:5173. The web app proxies `/api` to the server on port 8080. If the Docker container already has 8080, run `PORT=8081 pnpm dev` (in PowerShell, `$env:PORT=8081; pnpm dev`) and both move to 8081.
 
 | Script | What it does |
 | --- | --- |
-| `npm run dev` | Server (restarts on changes) and web app together |
-| `npm run dev:server` | Just the server, reading `.env` if it exists |
-| `npm run dev:web` | Just the web app on port 5173 (add `-- --host` to open it to your network) |
-| `npm run build` | Production build: web app into `dist/client`, server into `dist/server` |
-| `npm start` | Run the production build |
-| `npm run backup` | Back up the database to `data/backups` while the app runs. Add `-- path/to/file.db` to choose the file |
-| `npm test` | Unit tests (Vitest) |
-| `npm run typecheck` | TypeScript check |
-| `npm run probe:dispatches` | Read-only check of Octopus smart charging dispatches for your account |
-| `npm run probe:zappi -- 2026-11` | Read-only check of a month of zappi charging against your meter readings. Needs the `MYENERGI_*` values in `.env` |
-| `npm run demo` | The app on made-up data at http://localhost:8090 (sign in as `admin` / `demo`). Run `npm run build` first |
-| `npm run screenshots` | Retakes the README screenshots from the demo, and renders the PNG site icons from `public/favicon.svg`. Needs Chrome or Edge, and `npm run build` first |
+| `pnpm dev` | Server (restarts on changes) and web app together |
+| `pnpm dev:server` | Just the server, reading `.env` if it exists |
+| `pnpm dev:web` | Just the web app on port 5173 (add `--host` to open it to your network) |
+| `pnpm build` | Production build: web app into `dist/client`, server into `dist/server` |
+| `pnpm start` | Run the production build |
+| `pnpm backup` | Back up the database to `data/backups` while the app runs. Add a path, as in `pnpm backup path/to/file.db`, to choose the file |
+| `pnpm test` | Unit tests (Vitest) |
+| `pnpm typecheck` | TypeScript check |
+| `pnpm probe:dispatches` | Read-only check of Octopus smart charging dispatches for your account |
+| `pnpm probe:zappi 2026-11` | Read-only check of a month of zappi charging against your meter readings. Needs the `MYENERGI_*` values in `.env` |
+| `pnpm demo` | The app on made-up data at http://localhost:8090 (sign in as `admin` / `demo`). Run `pnpm build` first |
+| `pnpm screenshots` | Retakes the README screenshots from the demo, and renders the PNG site icons from `public/favicon.svg`. Needs Chrome or Edge, and `pnpm build` first |
 
 ### Demo and screenshots
 
-`npm run demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `npm run build` and `npm run screenshots` to update them.
+`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
 
 ### Build the image with checks
 

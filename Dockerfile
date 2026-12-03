@@ -3,10 +3,13 @@
 # Build stage: installs everything, builds the web app and the server, then drops the dev dependencies.
 FROM node:26-alpine AS build
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
+# pnpm runs without prompts, as it would in CI.
+ENV CI=true
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Node no longer ships Corepack, so install the pnpm version package.json pins.
+RUN npm install -g "$(node -p "require('./package.json').packageManager")" && pnpm install --frozen-lockfile
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN pnpm build && pnpm prune --prod
 
 # Runtime stage: only the built files and the production dependencies.
 FROM node:26-alpine

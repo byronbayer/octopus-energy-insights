@@ -3,8 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "packageManager": "pnpm@12.15.0",
   "scripts": {
-    "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev": "concurrently -k -n server,web -c blue,magenta \"pnpm:dev:server\" \"pnpm:dev:web\"",
     "dev:server": "node --env-file-if-exists=.env --watch --import tsx server/index.ts",
     "dev:web": "vite",
     "build": "vite build && esbuild server/index.ts server/backup.ts --bundle --platform=node --format=esm --packages=external --target=node26 --outdir=dist/server",

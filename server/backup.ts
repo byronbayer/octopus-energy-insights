@@ -1,7 +1,7 @@
 /**
  * Backs up the database to one file while the app keeps running.
  *
- *   npm run backup [-- <file>]                                       (development)
+ *   pnpm backup [<file>]                                              (development)
  *   docker compose exec octopus-insights node dist/server/backup.js   (Docker)
  *
  * Without a file, the backup goes in the data folder's backups folder, named by the time it was made.
@@ -22,7 +22,9 @@ const { dataDir, dbPath } = dataPaths();
 if (!existsSync(dbPath)) fail(`There is no database at ${dbPath}. Set DATA_DIR to the folder it is in.`);
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
-const outFile = path.resolve(process.argv[2] ?? path.join(dataDir, 'backups', `octopus-insights-${stamp}Z.db`));
+// pnpm passes a `--` before the arguments through to the script, so skip it.
+const [fileArg] = process.argv.slice(2).filter(arg => arg !== '--');
+const outFile = path.resolve(fileArg ?? path.join(dataDir, 'backups', `octopus-insights-${stamp}Z.db`));
 
 const db = new DatabaseSync(dbPath, { readOnly: true });
 try {

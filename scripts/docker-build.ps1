@@ -58,8 +58,8 @@ try {
 
   if (-not $SkipTests) {
     Write-Host 'Running the type check and tests...' -ForegroundColor Cyan
-    npm run typecheck
-    npm test
+    pnpm typecheck
+    pnpm test
   }
 
   $revision = (git rev-parse HEAD).Trim()

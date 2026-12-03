@@ -1,0 +1,3 @@
+# Packages allowed to run install scripts. pnpm skips every other package's scripts.
+allowBuilds:
+  esbuild: true

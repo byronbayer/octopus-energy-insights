@@ -7,8 +7,8 @@
  * Needs MYENERGI_HUB_SERIAL and MYENERGI_API_KEY (in .env or the environment). If the hub has more
  * than one zappi, set MYENERGI_ZAPPI_SERIAL. Month defaults to last month.
  *
- *   npm run probe:zappi            # last month
- *   npm run probe:zappi -- 2026-11 # a given month (UTC month boundaries)
+ *   pnpm probe:zappi            # last month
+ *   pnpm probe:zappi 2026-11    # a given month (UTC month boundaries)
  */
 import { createMyEnergiClient, recordKwh, recordTime } from '../server/myenergi';
 import { getSetting, openAppDbReadOnly } from './appDb';
@@ -114,7 +114,8 @@ const main = async () => {
   if (!hubSerial || !apiKey) {
     throw new Error('Set MYENERGI_HUB_SERIAL and MYENERGI_API_KEY in .env (see .env.example).');
   }
-  const { from, to } = monthRange(process.argv[2]);
+  // pnpm passes a `--` before the arguments through to the script, so skip it.
+  const { from, to } = monthRange(process.argv.slice(2).find(arg => arg !== '--'));
   const client = createMyEnergiClient(hubSerial, apiKey);
 
   // Status, and which zappi to read.

@@ -1,7 +1,7 @@
 // Takes the README screenshots from the demo (made-up data, see demo.ts) and renders the PNG site
 // icons from public/favicon.svg. Uses the Chrome (or Edge) installed on this computer.
 //
-//   npm run build && npm run screenshots
+//   pnpm build && pnpm screenshots
 //
 // Writes docs/screenshots/*.png, public/favicon-32.png and public/apple-touch-icon.png.
 import { mkdirSync, readFileSync } from 'node:fs';
