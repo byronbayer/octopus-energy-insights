@@ -8,6 +8,7 @@ services:
     environment:
       APP_USERNAME: admin
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       TZ: Europe/London
       SYNC_INTERVAL_HOURS: 6
     volumes:

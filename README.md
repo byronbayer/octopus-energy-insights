@@ -75,7 +75,29 @@ Open `.env` in a text editor and set the password you will sign in with:
 APP_PASSWORD=choose-a-long-password
 ```
 
-The server won't start without it. Other settings, such as the port and time zone, are in [Settings](#settings).
+The server won't start without it.
+
+Then set an encryption key, so the API keys you enter in the app are stored encrypted. It is optional but recommended. Make a random one:
+
+PowerShell:
+
+```
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
+
+macOS or Linux:
+
+```
+openssl rand -base64 32
+```
+
+Put what it prints in `.env`:
+
+```
+ENCRYPTION_KEY=the-text-it-printed
+```
+
+Keep a copy of `.env` somewhere safe, such as a password manager. Without the key, the saved API keys can't be read and you would have to enter them again. Your readings aren't affected. Other settings, such as the port and time zone, are in [Settings](#settings).
 
 ### 4. Start it
 
@@ -150,7 +172,17 @@ On Windows, `./scripts/docker-build.ps1 -Up` (PowerShell 7) does the same rebuil
 
 ## Back up, move or uninstall
 
-**Back up:** everything is in one SQLite database, `data/octopus-insights.db`, including your API keys. Stop the app (`docker compose stop`), copy the `data` folder, then start it again (`docker compose start`). To copy it while the app is running, also copy the `-wal` and `-shm` files next to the database.
+**Back up:** everything is in one SQLite database, `data/octopus-insights.db`, including your API keys. To back it up while the app is running:
+
+```
+docker compose exec octopus-insights node dist/server/backup.js
+```
+
+This writes one complete copy to `data/backups`, named by the date and time, for example `octopus-insights-2026-12-03T09-30-00Z.db`. Copy that file somewhere else, such as another drive or cloud storage, and keep `.env` with it: it has the `ENCRYPTION_KEY` the copy's API keys need. To make a scheduled backup, run the same command from Task Scheduler or cron.
+
+Alternatively, stop the app (`docker compose stop`), copy the whole `data` folder, then start it again (`docker compose start`).
+
+**Restore:** stop the app, put the backup in place of `data/octopus-insights.db`, delete `octopus-insights.db-wal` and `octopus-insights.db-shm` next to it if they are there, then start the app. If it says an API key can't be decrypted, set the `ENCRYPTION_KEY` the backup was made with, or enter the keys again in Settings.
 
 **Move to another computer:** install Docker and the code there (steps 1 and 2), copy across `.env` and the `data` folder, then run `docker compose up -d --build`.
 
@@ -165,11 +197,12 @@ Then delete the folder. This deletes the `data` folder, with your downloaded his
 
 ## Settings
 
-These are environment variables. With Docker Compose, the password comes from `.env`, and the rest are in the `environment` section of `docker-compose.yml`. After a change, run `docker compose up -d` to apply it.
+These are environment variables. With Docker Compose, the password and encryption key come from `.env`, and the rest are in the `environment` section of `docker-compose.yml`. After a change, run `docker compose up -d` to apply it.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `APP_PASSWORD` | none, required | Password for signing in. The server won't start without it. Changing it signs everyone out. |
+| `ENCRYPTION_KEY` | none | Encrypts the API keys saved in the database (AES-256-GCM). At least 16 characters; [step 3](#3-set-your-password) says how to make one. Keys saved before it was set are encrypted when the app next starts. If it changes or is removed, the saved keys are ignored until it is set back or the keys are entered again. |
 | `APP_USERNAME` | `admin` | Username for signing in. |
 | `PORT` | `8080` | Port the server listens on inside the container. |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Folder for the database, `octopus-insights.db`. Created if missing. |
@@ -178,7 +211,7 @@ These are environment variables. With Docker Compose, the password comes from `.
 
 **Use a different port:** in `docker-compose.yml`, change the first number of `"8080:8080"`. For example, `"9000:8080"` serves the app at http://localhost:9000.
 
-API keys aren't environment variables. You enter them in the app, which stores them in the database.
+API keys aren't environment variables. You enter them in the app, which stores them in the database, encrypted when `ENCRYPTION_KEY` is set.
 
 ## Troubleshooting
 
@@ -246,6 +279,7 @@ Requires Node.js 26 or later (the server uses the built-in `node:sqlite`).
 | `npm run dev:web` | Just the web app on port 5173 (add `-- --host` to open it to your network) |
 | `npm run build` | Production build: web app into `dist/client`, server into `dist/server` |
 | `npm start` | Run the production build |
+| `npm run backup` | Back up the database to `data/backups` while the app runs. Add `-- path/to/file.db` to choose the file |
 | `npm test` | Unit tests (Vitest) |
 | `npm run typecheck` | TypeScript check |
 | `npm run probe:dispatches` | Read-only check of Octopus smart charging dispatches for your account |
@@ -272,7 +306,9 @@ server/
   auth.ts       Sign-in, session cookie and login rate limit
   sync.ts       Downloads the account, readings and rates from Octopus, and car charging from myenergi
   energy.ts     Builds the dashboard data (priced slots, grouping, comparisons, charging sessions)
-  store.ts      Typed database access; db.ts holds the schema and migrations
+  store.ts      Typed database access; db.ts holds the schema, migrations and backup
+  secrets.ts    Encryption of API keys in the database
+  backup.ts     The backup command
   octopus.ts    Octopus REST/GraphQL calls; claude.ts is the Claude call
   myenergi.ts   myenergi (zappi EV charger) calls, for car charging history
 scripts/
@@ -294,6 +330,6 @@ src/
 ## Security notes
 
 - Everything under `/api` needs the sign-in cookie. Failed sign-ins are limited to 10 per 15 minutes per client address.
-- Your Octopus, Anthropic and myenergi API keys are stored **unencrypted** in the SQLite database in the data folder. Anyone who can read that folder can read the keys, so protect it like a password file. The keys are never sent to the browser; the settings screen only shows a masked hint such as `sk_live_…abcd`.
+- Your Octopus, Anthropic and myenergi API keys, and the secret that signs session cookies, are stored in the SQLite database in the data folder. With `ENCRYPTION_KEY` set they are encrypted with AES-256-GCM, using a key derived from it with scrypt, so a copy of the data folder or a backup alone doesn't reveal them. Without it they are **plain text**, and anyone who can read that folder can read the keys. Either way, keep `.env` private: it holds the encryption key. The keys are never sent to the browser; the settings screen only shows a masked hint such as `sk_live_…abcd`.
 - The server speaks plain HTTP. Keep it on your home network, or put it behind a reverse proxy that provides HTTPS (the session cookie is marked Secure when the proxy sends `X-Forwarded-Proto: https`). Don't expose port 8080 directly to the internet.
 - Behind a reverse proxy, all sign-in attempts appear to come from the proxy, so the sign-in limit is shared by everyone.

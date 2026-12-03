@@ -20,7 +20,8 @@ try {
 }
 
 const db = openDb(config.dbPath);
-const store = createStore(db);
+const store = createStore(db, { encryptionKey: config.encryptionKey, log });
+if (!store.encrypting) log('ENCRYPTION_KEY is not set, so API keys are stored in the database as plain text.');
 store.closeOrphanedRuns(Date.now());
 
 const scheduler = startScheduler(store, config.syncIntervalHours, log);

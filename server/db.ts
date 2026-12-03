@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -89,4 +89,14 @@ export const openDb = (file: string): Db => {
   db.exec('PRAGMA synchronous = NORMAL');
   migrate(db);
   return db;
+};
+
+/**
+ * Copies the database into a new single file, `outFile`, which must not exist yet. The copy is one
+ * consistent snapshot, so the app can keep running and writing while it is made.
+ */
+export const backupDb = (db: Db, outFile: string): void => {
+  if (existsSync(outFile)) throw new Error(`${outFile} already exists.`);
+  mkdirSync(path.dirname(outFile), { recursive: true });
+  db.prepare('VACUUM INTO ?').run(outFile);
 };
