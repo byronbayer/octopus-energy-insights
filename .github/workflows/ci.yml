@@ -26,13 +26,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Installs the pnpm version in package.json's packageManager.
+      - uses: pnpm/action-setup@v6
+
       - uses: actions/setup-node@v5
         with:
           # The server needs the built-in node:sqlite.
           node-version: 26
-          cache: npm
+          cache: pnpm
 
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

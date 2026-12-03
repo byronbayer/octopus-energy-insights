@@ -407,7 +407,7 @@ export const createApp = (deps: AppDeps): Hono => {
     );
     // Any other page is the single-page app, which does its own routing.
     app.get('/*', async c => {
-      if (!existsSync(indexFile)) return c.text('The web app has not been built. Run "npm run build".', 404);
+      if (!existsSync(indexFile)) return c.text('The web app has not been built. Run "pnpm build".', 404);
       c.header('Cache-Control', 'no-cache');
       return c.html(await readFile(indexFile, 'utf8'));
     });

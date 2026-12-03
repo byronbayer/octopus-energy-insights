@@ -2,7 +2,7 @@
 // and car charging on an Intelligent Drive Pack tariff. Nothing is downloaded and no real account
 // is touched, so it is safe for screenshots and for trying the app without an Octopus account.
 //
-//   npm run build && npm run demo        then open http://localhost:8090 and sign in as admin / demo
+//   pnpm build && pnpm demo        then open http://localhost:8090 and sign in as admin / demo
 //
 // The database is in memory and gone when the server stops. Syncing does nothing, and AI insights
 // return a fixed example answer instead of calling Claude.

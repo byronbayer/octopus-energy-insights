@@ -5,7 +5,7 @@
  * completed dispatches against the half-hourly import meter readings.
  *
  * Uses OCTOPUS_API_KEY / OCTOPUS_ACCOUNT if set, otherwise the key and account saved in the app's
- * database (opened read-only). Run with: npm run probe:dispatches
+ * database (opened read-only). Run with: pnpm probe:dispatches
  */
 import { fetchAccount, fetchReadings } from '../server/octopus';
 import type { SupplyPoint } from '../src/domain/types';
