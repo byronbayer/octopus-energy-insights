@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Db } from './db';
+import { decryptSecret, deriveKey, encryptSecret, isEncrypted, newSalt, SALT_SETTING } from './secrets';
 import type { EnergyInsight, EnergyType, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
 
 /** How long a stored Claude answer is kept. */
@@ -56,8 +57,23 @@ const SETTING = {
   myenergiZappiSerial: 'myenergi_zappi_serial',
 } as const;
 
+/** Settings that are encrypted when there is an encryption key, with how to name them in the log. */
+const SECRET_SETTINGS: ReadonlyArray<[setting: string, label: string]> = [
+  [SETTING.apiKey, 'The Octopus API key'],
+  [SETTING.anthropicKey, 'The Anthropic API key'],
+  [SETTING.myenergiApiKey, 'The myenergi API key'],
+  [SETTING.sessionSecret, 'The session secret'],
+];
+
+export interface StoreOptions {
+  /** Passphrase (ENCRYPTION_KEY) for encrypting API keys in the database. Without one they are stored as plain text. */
+  encryptionKey?: string | null;
+  log?: (line: string) => void;
+}
+
 /** Typed access to the database. Everything the rest of the server reads or writes goes through here. */
-export const createStore = (db: Db) => {
+export const createStore = (db: Db, options: StoreOptions = {}) => {
+  const log = options.log ?? (() => {});
   const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
   const setSettingStmt = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -98,6 +114,51 @@ export const createStore = (db: Db) => {
   // Insights used to come from Gemini. Its key is no longer used, so don't keep it lying around unencrypted.
   deleteSetting('gemini_api_key');
 
+  let key: Buffer | null = null;
+  if (options.encryptionKey) {
+    let salt = getSetting(SALT_SETTING);
+    if (!salt) {
+      salt = newSalt();
+      setSetting(SALT_SETTING, salt);
+    }
+    key = deriveKey(options.encryptionKey, salt);
+  }
+
+  /** A secret setting as plain text. Null, with the reason, when it is missing or can't be decrypted. */
+  const readSecret = (setting: string): { value: string | null; problem?: string } => {
+    const stored = getSetting(setting);
+    if (stored === null || !isEncrypted(stored)) return { value: stored };
+    if (!key) return { value: null, problem: 'is encrypted, but ENCRYPTION_KEY is not set' };
+    try {
+      return { value: decryptSecret(key, stored) };
+    } catch {
+      return { value: null, problem: "can't be decrypted with this ENCRYPTION_KEY" };
+    }
+  };
+  const getSecret = (setting: string): string | null => readSecret(setting).value;
+  const setSecret = (setting: string, value: string): void =>
+    setSetting(setting, key ? encryptSecret(key, value) : value);
+
+  // Encrypt secrets saved before there was a key, and say which saved keys can't be read.
+  transaction(() => {
+    let encrypted = 0;
+    for (const [setting, label] of SECRET_SETTINGS) {
+      const stored = getSetting(setting);
+      if (stored === null) continue;
+      if (key && !isEncrypted(stored)) {
+        setSecret(setting, stored);
+        encrypted++;
+        continue;
+      }
+      // An unreadable session secret is simply replaced, which signs everyone out.
+      const { problem } = readSecret(setting);
+      if (problem && setting !== SETTING.sessionSecret) {
+        log(`${label} saved in the database ${problem}, so it is ignored. Set the ENCRYPTION_KEY it was saved with, or enter the key again in Settings.`);
+      }
+    }
+    if (encrypted > 0) log(`Encrypted ${encrypted} saved secret${encrypted === 1 ? '' : 's'} with ENCRYPTION_KEY.`);
+  });
+
   const getState = (key: string): number | null => {
     const row = getStateStmt.get(key) as { value: number } | undefined;
     return row ? row.value : null;
@@ -117,39 +178,41 @@ export const createStore = (db: Db) => {
     getSetting,
     setSetting,
     deleteSetting,
+    /** Whether API keys are stored encrypted. */
+    encrypting: key !== null,
     getState,
     setState,
 
     /** Random per-install key used to sign session cookies. Created on first use. */
     getSessionSecret(): string {
-      const existing = getSetting(SETTING.sessionSecret);
+      const existing = getSecret(SETTING.sessionSecret);
       if (existing) return existing;
       const secret = randomBytes(32).toString('hex');
-      setSetting(SETTING.sessionSecret, secret);
+      setSecret(SETTING.sessionSecret, secret);
       return secret;
     },
 
     getCredentials(): Credentials | null {
-      const apiKey = getSetting(SETTING.apiKey);
+      const apiKey = getSecret(SETTING.apiKey);
       if (!apiKey) return null;
       return {
         apiKey,
         accountNumber: getSetting(SETTING.accountNumber),
-        anthropicApiKey: getSetting(SETTING.anthropicKey),
+        anthropicApiKey: getSecret(SETTING.anthropicKey),
       };
     },
 
-    getAnthropicApiKey: (): string | null => getSetting(SETTING.anthropicKey),
+    getAnthropicApiKey: (): string | null => getSecret(SETTING.anthropicKey),
 
     saveCredentials(update: { apiKey?: string; accountNumber?: string | null; anthropicApiKey?: string | null }): void {
       transaction(() => {
-        if (update.apiKey !== undefined) setSetting(SETTING.apiKey, update.apiKey);
+        if (update.apiKey !== undefined) setSecret(SETTING.apiKey, update.apiKey);
         if (update.accountNumber !== undefined) {
           if (update.accountNumber) setSetting(SETTING.accountNumber, update.accountNumber);
           else deleteSetting(SETTING.accountNumber);
         }
         if (update.anthropicApiKey !== undefined) {
-          if (update.anthropicApiKey) setSetting(SETTING.anthropicKey, update.anthropicApiKey);
+          if (update.anthropicApiKey) setSecret(SETTING.anthropicKey, update.anthropicApiKey);
           else deleteSetting(SETTING.anthropicKey);
         }
       });
@@ -157,7 +220,7 @@ export const createStore = (db: Db) => {
 
     getMyEnergiCredentials(): MyEnergiCredentials | null {
       const serial = getSetting(SETTING.myenergiSerial);
-      const apiKey = getSetting(SETTING.myenergiApiKey);
+      const apiKey = getSecret(SETTING.myenergiApiKey);
       if (!serial || !apiKey) return null;
       return { serial, apiKey, zappiSerial: getSetting(SETTING.myenergiZappiSerial) };
     },
@@ -167,7 +230,7 @@ export const createStore = (db: Db) => {
       transaction(() => {
         if (credentials) {
           setSetting(SETTING.myenergiSerial, credentials.serial);
-          setSetting(SETTING.myenergiApiKey, credentials.apiKey);
+          setSecret(SETTING.myenergiApiKey, credentials.apiKey);
           if (credentials.zappiSerial) setSetting(SETTING.myenergiZappiSerial, credentials.zappiSerial);
           else deleteSetting(SETTING.myenergiZappiSerial);
         } else {
