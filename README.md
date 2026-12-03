@@ -212,7 +212,7 @@ API keys aren't environment variables. You enter them in the app, which stores t
 
 ### Car charging
 
-With a myenergi zappi set up, each sync downloads the zappi's minute-by-minute charging and stores it per half hour. The first sync goes back up to 400 days, one request per day, so it takes noticeably longer than later ones; the dashboard shows which day it has reached. After that, only the last two days are downloaded again.
+With a myenergi zappi set up, each sync downloads the zappi's minute-by-minute charging and stores it per half hour. The first sync goes back up to 400 days, one request per day, so it takes noticeably longer than later ones; the dashboard shows which day it has reached. After that, each sync starts at the day the last one reached, so only that day is downloaded again.
 
 - **Usage.** The charts stack the car's charging on top of the rest of the house, and the table gets a Car column. The car's share of a half hour is never more than the meter recorded for it.
 - **Tiles.** House Usage is the total less the car's charging, with its own comparison, so you can see whether the house used more or the car did. Car Charging Value is the car's kWh at the unit rate of each half hour: on Drive Pack, what the subscription covered before its fee.
