@@ -81,3 +81,19 @@ describe('standing charges in the prompt', () => {
     expect(prompt).toContain('Total Spend (unit rates only, no standing charge): £0.20');
   });
 });
+
+describe('usage from meter readings in the prompt', () => {
+  const slots = [slot('2026-11-30T10:00:00Z', 1, 20, 20)];
+
+  it('says the usage is spread between readings, instead of giving a peak half hour', () => {
+    const prompt = buildInsightPrompt({ slots, energyType: 'gas', periodLabel: 'November', fromMeterReads: true });
+    expect(prompt).toContain('shared evenly over the days between them');
+    expect(prompt).not.toContain('Highest 30-min usage');
+  });
+
+  it('leaves other prompts as they were, so their stored answers still match', () => {
+    const request = { slots, energyType: 'gas' as const, periodLabel: 'November' };
+    expect(buildInsightPrompt({ ...request, fromMeterReads: false })).toBe(buildInsightPrompt(request));
+    expect(buildInsightPrompt(request)).toContain('    - Highest 30-min usage: 1.00 kWh\n');
+  });
+});

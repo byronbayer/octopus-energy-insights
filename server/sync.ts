@@ -1,7 +1,7 @@
 import { allSupplyPoints, isExportTariff } from '../src/domain/supplyPoints';
 import type { EnergyType, OctopusAccount, SupplyPoint } from '../src/domain/types';
 import { createMyEnergiClient, toHalfHours } from './myenergi';
-import { fetchAccount, fetchReadings, fetchStandingCharges, fetchTariffRates } from './octopus';
+import { fetchAccount, fetchGasMeterReads, fetchReadings, fetchStandingCharges, fetchTariffRates } from './octopus';
 import type { MyEnergiCredentials, Store } from './store';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -149,6 +149,31 @@ const syncReadings = async (
 };
 
 /**
+ * Downloads the register readings of every gas meter: what a customer submits for a meter that
+ * doesn't send half-hourly readings, and what is read at a meter exchange. There are only a few a
+ * year, so the whole list is downloaded each time, which also picks up readings Octopus has since
+ * corrected or rejected. Readings for supply points no longer on the account are kept.
+ */
+const syncGasMeterReads = async (
+  store: Store,
+  apiKey: string,
+  account: OctopusAccount,
+  state: SyncProgress,
+  warnings: string[],
+): Promise<void> => {
+  const gasPoints = new Set(allSupplyPoints(account).filter(p => p.type === 'gas').map(p => p.id));
+  if (gasPoints.size === 0) return;
+  try {
+    state.progress = 'Downloading gas meter readings';
+    for (const { pointId, reads } of await fetchGasMeterReads(apiKey, account.number)) {
+      if (gasPoints.has(pointId)) store.replaceMeterReads(pointId, reads);
+    }
+  } catch (e) {
+    warnings.push(`Couldn't download gas meter readings: ${errorMessage(e)}`);
+  }
+};
+
+/**
  * The two kinds of price downloaded for each tariff. Each records its own progress, so standing
  * charges, added later, are downloaded from the start for tariffs whose unit rates are already stored.
  */
@@ -237,7 +262,7 @@ const syncEvCharging = async (
 
 /**
  * Downloads everything new from Octopus into the database: the account, then readings for every
- * meter, then unit rates and standing charges for every tariff, then (if set up) EV charging from
+ * meter, then gas meter register readings, then unit rates and standing charges for every tariff, then (if set up) EV charging from
  * myenergi. The first run fetches all history; later runs start 48 hours before what is already
  * stored. Only one run happens at a time per store.
  */
@@ -271,6 +296,7 @@ export const runSync = async (store: Store, options: SyncOptions = {}): Promise<
     // One moment for the whole run, so every meter ends at the same time.
     const now = clock();
     await syncReadings(store, credentials.apiKey, account, now, state, warnings);
+    await syncGasMeterReads(store, credentials.apiKey, account, state, warnings);
     await syncRates(store, account, now, state, warnings);
     if (myenergi) await syncEvCharging(store, myenergi, account, now, state, warnings);
   } catch (e) {

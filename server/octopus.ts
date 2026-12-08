@@ -1,3 +1,4 @@
+import type { MeterRead } from '../src/domain/meterReads';
 import { compareAgreementsNewestFirst, isVoidAgreement } from '../src/domain/portfolio';
 import { makeTariffRates } from '../src/domain/pricing';
 import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
@@ -12,8 +13,8 @@ const TOKEN_LIFETIME_MS = 55 * 60 * 1000;
 const MAX_CONSUMPTION_PAGE = 25000;
 const MAX_RATES_PAGE = 1500;
 
-// Tokens are only used to discover the account number. Cached per API key so a new key never
-// reuses the previous user's token.
+// Tokens are used for GraphQL: to discover the account number and to read meter readings. Cached per
+// API key so a new key never reuses the previous user's token.
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
 /** Forget any cached tokens. Call this on sign-out. */
@@ -276,6 +277,114 @@ export const fetchTariffRates = async (
   return makeTariffRates(tariffCode, {
     standard: await fetchRates(tariffCode, type, 'standard-unit-rates', from, to, signal),
   });
+};
+
+/** An imperial gas meter counts hundreds of cubic feet; this many m³ each. */
+export const HUNDRED_CUBIC_FEET_IN_M3 = 2.8316846592;
+
+/** Readings asked for per GraphQL request. */
+const METER_READS_PAGE = 100;
+
+/** Every gas meter reading Octopus holds, per supply point (MPRN). */
+export interface PointMeterReads {
+  pointId: string;
+  reads: MeterRead[];
+}
+
+interface GraphqlGasMeters {
+  account?: {
+    properties?: Array<{
+      gasMeterPoints?: Array<{ mprn?: string | null; meters?: Array<{ id: string; serialNumber: string; imperial?: boolean | null }> }>;
+    }>;
+  };
+}
+
+interface GraphqlGasReadings {
+  account?: {
+    properties?: Array<{
+      gasMeterPoints?: Array<{
+        meters?: Array<{
+          readings?: {
+            pageInfo: { hasNextPage: boolean; endCursor: string | null };
+            edges: Array<{
+              node: { readAt: string | null; source: string | null; registers?: Array<{ value: string | null; isQuarantined?: boolean | null }> | null };
+            }>;
+          } | null;
+        }>;
+      }>;
+    }>;
+  };
+}
+
+/**
+ * The register readings of every gas meter on the account, old meters included: the readings the
+ * customer submitted, Octopus's estimates, and those taken at a meter exchange or change of supplier.
+ * Values are in m³. Only GraphQL has these; the REST API has half-hourly consumption only.
+ */
+export const fetchGasMeterReads = async (
+  apiKey: string,
+  accountNumber: string,
+  signal?: AbortSignal,
+): Promise<PointMeterReads[]> => {
+  const token = await getToken(apiKey, signal);
+  const list = await graphql<GraphqlGasMeters>(
+    `query GasMeters($account: String!) {
+      account(accountNumber: $account) {
+        properties { gasMeterPoints { mprn meters(includeInactive: true) { id serialNumber imperial } } }
+      }
+    }`,
+    { account: accountNumber },
+    token,
+    signal,
+  );
+
+  const result: PointMeterReads[] = [];
+  for (const point of (list.account?.properties ?? []).flatMap(p => p.gasMeterPoints ?? [])) {
+    if (!point.mprn) continue;
+    const reads: MeterRead[] = [];
+    for (const meter of point.meters ?? []) {
+      const toM3 = meter.imperial ? HUNDRED_CUBIC_FEET_IN_M3 : 1;
+      let after: string | null = null;
+      do {
+        const page: GraphqlGasReadings = await graphql<GraphqlGasReadings>(
+          `query GasMeterReads($account: String!, $meter: Int!, $first: Int!, $after: String) {
+            account(accountNumber: $account) {
+              properties { gasMeterPoints { meters(id: $meter, includeInactive: true) {
+                readings(first: $first, after: $after) {
+                  pageInfo { hasNextPage endCursor }
+                  edges { node { readAt source registers { value isQuarantined } } }
+                }
+              } } }
+            }
+          }`,
+          { account: accountNumber, meter: Number(meter.id), first: METER_READS_PAGE, after },
+          token,
+          signal,
+        );
+        // Asked for by id, so only this meter comes back, under whichever property holds it.
+        const readings = (page.account?.properties ?? [])
+          .flatMap(p => p.gasMeterPoints ?? [])
+          .flatMap(p => p.meters ?? [])
+          .find(m => m.readings)?.readings;
+        for (const { node } of readings?.edges ?? []) {
+          // Gas meters have one register. A reading without a time or a number is of no use.
+          const register = node.registers?.[0];
+          const value = Number(register?.value);
+          if (!node.readAt || register?.value == null || !Number.isFinite(value)) continue;
+          reads.push({
+            meterSerial: meter.serialNumber,
+            readAt: new Date(node.readAt).toISOString(),
+            value: value * toM3,
+            source: node.source ?? '',
+            quarantined: node.registers?.some(r => r.isQuarantined === true) ?? false,
+          });
+        }
+        after = readings?.pageInfo.hasNextPage ? readings.pageInfo.endCursor : null;
+      } while (after);
+    }
+    result.push({ pointId: point.mprn, reads: reads.sort((a, b) => Date.parse(a.readAt) - Date.parse(b.readAt)) });
+  }
+  return result;
 };
 
 /** Standing charges (pence per day) for a tariff between two ISO timestamps. */

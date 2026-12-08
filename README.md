@@ -226,6 +226,7 @@ API keys aren't environment variables. You enter them in the app, which stores t
 | The dashboard says "Downloading your history…" for a long time | The first download takes a few minutes, and longer with several years of readings or with car charging. The notice at the top shows progress. |
 | Yesterday's readings are missing | Smart meter data usually reaches Octopus about a day late. |
 | myenergi rejects the serial number or key | The serial must be the one for the gateway you generated the key for. With a Wi-Fi zappi and no hub, that's the zappi's own serial (step 7). |
+| Gas shows "No Data Available" | Your gas meter isn't sending half-hourly readings, and Octopus doesn't hold two of your meter readings for the period. Send Octopus a meter reading; the next sync picks it up. |
 | AI insights show an error | Check the Anthropic key in Settings, and that the Anthropic account has credit. |
 
 ## How the numbers are worked out
@@ -240,6 +241,7 @@ API keys aren't environment variables. You enter them in the app, which stores t
 - **Standing charges** are included in the spend, the daily average, the chart and the table (in its own Standing column). Each half hour with a reading carries a 48th of that day's standing charge, so a period is charged for the days it has readings, and a day missing some readings is charged for part of the day. The average unit rate leaves standing charges out, as they aren't charged per kWh. After you update, the next sync downloads standing charges for all your past tariffs.
 - **Economy 7** night hours are taken as 00:30 to 07:30 GMT. The real hours depend on your meter and region.
 - **Gas** from SMETS2 meters is reported in m³ and converted to kWh with a typical calorific value of 39.5 MJ/m³. If your gas meter is SMETS1 (reports kWh), choose that next to the Gas button.
+- **Gas meters that don't send half-hourly readings** are worked out from the meter readings Octopus holds: the ones you send in, and those taken when a meter is changed or you switch supplier. The usage between two readings is shared evenly over the half hours between them, then priced and charged standing charges like any other reading. So totals over the time between readings are accurate, but the pattern within it isn't known: a day in the middle of a month shows that month's average. Octopus's estimated readings, and readings it rejected, are left out, because some estimates turn out wrong. A gap is only filled this way when the meter sent no half-hourly readings at all during it, so nothing is counted twice. Peak Half Hour isn't shown for these periods, and a note at the top says where the figures came from.
 - **Export meters** (for example, solar export) are left out of the usage totals.
 
 ![The Daily Totals table: usage, car charging, average unit rate and cost per day, a week per page](docs/screenshots/readings.png)
@@ -261,7 +263,7 @@ With a myenergi zappi set up, each sync downloads the zappi's minute-by-minute c
 
 ### AI insights
 
-With an Anthropic API key set, the dashboard asks Claude to analyse the period on screen. The server sends the totals (usage, spend and its standing charges, average unit rate, peak half hour, and car charging if any), the period's name, and the readings: each half hour for up to a day, otherwise daily totals. Nothing identifying is sent, such as your address or account number. Each answer is stored in the database, keyed on the exact question, so reloading the page or viewing the same period again doesn't call Claude again. A new question, and a new call, happens only when the readings in the period change. Stored answers are dropped after 90 days.
+With an Anthropic API key set, the dashboard asks Claude to analyse the period on screen. The server sends the totals (usage, spend and its standing charges, average unit rate, peak half hour, and car charging if any), the period's name, and the readings: each half hour for up to a day, otherwise daily totals. For gas worked out from meter readings, it says the usage was shared evenly between readings, and sends no peak half hour. Nothing identifying is sent, such as your address or account number. Each answer is stored in the database, keyed on the exact question, so reloading the page or viewing the same period again doesn't call Claude again. A new question, and a new call, happens only when the readings in the period change. Stored answers are dropped after 90 days.
 
 ![The AI insights panel: Claude's summary, trend and estimated saving, beside a checklist of three recommendations](docs/screenshots/insights.png)
 
@@ -323,7 +325,8 @@ docs/screenshots/   README screenshots
 src/
   api/          Browser calls to the server's /api
   domain/       Pure functions and types: periods, grouping, comparisons, supply points,
-                tariffs, pricing, charging sessions, gas units. No React or network code; shared with the server
+                tariffs, pricing, charging sessions, gas units and meter readings. No React or network code;
+                shared with the server
   hooks/        TanStack Query hooks and localStorage state
   components/   React components; dashboard/ holds the dashboard sections
   ui/           Icons, colours and formatting helpers
@@ -333,7 +336,7 @@ src/
 
 Read this before changing how data is downloaded, stored or priced. [How the numbers are worked out](#how-the-numbers-are-worked-out) is the specification for the figures, so when a calculation changes, change that section too.
 
-**Syncing.** `runSync` in `server/sync.ts` runs when the server starts, then every `SYNC_INTERVAL_HOURS`, and when you press Sync. Only one runs at a time. It reads the account, then meter readings, then prices, then car charging. If one step fails, the error is saved as a warning on that run, with any API key removed, and the other steps carry on.
+**Syncing.** `runSync` in `server/sync.ts` runs when the server starts, then every `SYNC_INTERVAL_HOURS`, and when you press Sync. Only one runs at a time. It reads the account, then meter readings, then gas meter readings, then prices, then car charging. If one step fails, the error is saved as a warning on that run, with any API key removed, and the other steps carry on.
 
 Each download records how far it has got in the `sync_state` table, and the next sync starts from there:
 
@@ -346,10 +349,11 @@ Each download records how far it has got in the `sync_state` table, and the next
 
 - A key shows how far a download has looked, not that it found anything. When a meter has been replaced, or never sent readings, its key is moved up to the newest reading of the meter now in use, so the old meter isn't searched from the beginning on every sync.
 - For a tariff still in force, prices are requested up to 48 hours ahead, because Agile prices are published a day in advance. The key only moves up to the present, so later changes to those prices are still downloaded.
+- Gas meter readings (the register readings that customers send in) don't use a key. There are only a few a year, so each sync downloads every gas meter's full list through GraphQL and replaces what is stored, which also picks up readings Octopus has since corrected or rejected.
 - A new kind of download needs a new key. Existing installs then download its whole history on their next sync. If a new download reused an old key, those installs would skip the history, because the key says that range is done.
 - Octopus's API is at `api.oegb-kraken.energy`. The old `api.octopus.energy` address answers some requests with HTTP 410. Product and price endpoints (`/products/...`) are public and need no API key, which makes them a quick way to check what Octopus returns for a tariff.
 
-**The database.** The server uses SQLite through Node's built-in `node:sqlite`, in `DATA_DIR/octopus-insights.db`, and all its SQL is in `server/store.ts`. Times are stored as milliseconds since 1 January 1970 (UTC). Readings are stored in the meter's own units, so gas in m³ is converted to kWh only when the dashboard is built, and the setting can change without a new download. Prices are stored in pence including VAT: p/kWh for unit rates and p/day for standing charges. The schema is the `MIGRATIONS` list in `server/db.ts`, applied in order and counted with `PRAGMA user_version`. To change the schema, add a new entry at the end. Never edit an entry that has been released, because installs that have already run it won't run it again.
+**The database.** The server uses SQLite through Node's built-in `node:sqlite`, in `DATA_DIR/octopus-insights.db`, and all its SQL is in `server/store.ts`. Times are stored as milliseconds since 1 January 1970 (UTC). Readings are stored in the meter's own units, so gas in m³ is converted to kWh only when the dashboard is built, and the setting can change without a new download. Prices are stored in pence including VAT: p/kWh for unit rates and p/day for standing charges. Gas meter readings are in `meter_reads`, in m³ (imperial meters are converted when downloaded), with Octopus's source and whether it rejected each one. Which of them count is decided when the dashboard is built (`src/domain/meterReads.ts`), so that rule can change without a new download. The schema is the `MIGRATIONS` list in `server/db.ts`, applied in order and counted with `PRAGMA user_version`. To change the schema, add a new entry at the end. Never edit an entry that has been released, because installs that have already run it won't run it again.
 
 **Pricing in the code.** `buildPricedSlots` in `src/domain/slots.ts` prices each reading with its own supply point's tariff, then adds supply points together for each half hour.
 
@@ -357,7 +361,7 @@ Each download records how far it has got in the `sync_state` table, and the next
 - Optional fields such as `evKwh`, `includedKwh` and `standingCharge` are left out when they would be 0, rather than set to 0. The tests compare whole objects, so a stray `standingCharge: 0` makes them fail.
 - Old Octopus tariffs list some prices with no start date. These are stored as starting in 1970.
 
-**AI insights.** Each answer is stored under a SHA-256 of the model, the system prompt and the question (`server/claude.ts`). Any change to the prompt wording, even one word, turns every period into a new question, so the next time each period is viewed is a new, paid call to Claude.
+**AI insights.** Each answer is stored under a SHA-256 of the model, the system prompt and the question (`server/claude.ts`). Any change to the prompt wording, even one word, turns every period into a new question, so the next time each period is viewed is a new, paid call to Claude. Wording that only some periods need, such as the note about gas from meter readings, is added only for those periods, so the others keep their stored answers.
 
 **Tests.**
 

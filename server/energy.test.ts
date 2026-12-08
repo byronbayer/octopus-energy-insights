@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeTariffRates } from '../src/domain/pricing';
 import { agreement, rate, readings, supplyPoint } from '../src/domain/testData';
+import { gasM3ToKwh } from '../src/domain/units';
 import { getEnergyData, getHalfHourlyData, NoMeterPointsError, NotSyncedError } from './energy';
 import { accountOf, newStore, storeFlatRate, storeReadings } from './testHelpers';
 
@@ -383,6 +384,85 @@ describe('getEnergyData', () => {
       const result = getEnergyData(setup(), 'gas', latest24h, 'kwh');
       expect(result.slots[0].kwh).toBe(1.0);
       expect(result.slots[0].cost).toBe(6);
+    });
+  });
+
+  describe('gas from meter readings', () => {
+    const GAS_VAR = 'G-1R-VAR-22-11-01-C';
+    const gasPoint = supplyPoint({
+      id: 'GAS-1',
+      type: 'gas',
+      meters: [{ serialNumber: 'G1' }],
+      agreements: [agreement(GAS_VAR, '2026-01-01T00:00:00Z')],
+    });
+    const read = (readAt: string, value: number, source = 'CUSTOMER') => ({
+      meterSerial: 'G1',
+      readAt,
+      value,
+      source,
+      quarantined: false,
+    });
+    // Octopus records readings at local midnight: 23:00 UTC in summer.
+    const september = { kind: 'range', from: '2026-08-31T23:00:00Z', to: '2026-09-30T23:00:00Z' } as const;
+    const setup = () => {
+      const store = newStore();
+      store.saveAccount(accountOf(gasPoint), 0);
+      storeFlatRate(store, GAS_VAR, 6, 30);
+      store.replaceMeterReads('GAS-1', [
+        read('2026-08-31T23:00:00Z', 1000),
+        read('2026-09-14T23:00:00Z', 1500, 'ESTIMATE'),
+        read('2026-09-30T23:00:00Z', 1300),
+      ]);
+      return store;
+    };
+
+    it('shares the usage between two readings evenly over its days, and prices it with standing charges', () => {
+      const result = getEnergyData(setup(), 'gas', september, 'kwh');
+
+      expect(result.fromMeterReads).toBe(true);
+      expect(result.bucket).toBe('day');
+      expect(result.slots).toHaveLength(30);
+      // 300 m³ over 30 days, whatever the gas unit setting says about half-hourly readings.
+      expect(result.summary.totalKwh).toBeCloseTo(gasM3ToKwh(300), 6);
+      expect(result.slots[0].kwh).toBeCloseTo(gasM3ToKwh(10), 6);
+      expect(result.summary.totalCost).toBeCloseTo(gasM3ToKwh(300) * 6, 6);
+      expect(result.summary.standingCharge).toBeCloseTo(30 * 30, 6);
+      expect(result.summary.halfHours).toBe(30 * 48);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it('ends a latest view at the newest actual meter reading', () => {
+      const result = getEnergyData(setup(), 'gas', { kind: 'latest', timeframe: '7d' }, 'm3');
+      expect(result.range).toEqual({ from: '2026-09-23T23:00:00.000Z', to: '2026-09-30T23:00:00.000Z' });
+      expect(result.fromMeterReads).toBe(true);
+    });
+
+    it('uses half-hourly readings instead, for a gap that has any', () => {
+      const store = setup();
+      storeReadings(store, gasPoint, 'G1', readings('2026-09-10T00:00:00Z', [1, 1]));
+
+      const result = getEnergyData(store, 'gas', september, 'kwh');
+
+      expect(result.fromMeterReads).toBeUndefined();
+      expect(result.summary.totalKwh).toBe(2);
+    });
+
+    it('warns about a gap whose reading went down, and leaves it out', () => {
+      const store = setup();
+      store.replaceMeterReads('GAS-1', [read('2026-08-31T23:00:00Z', 1000), read('2026-09-30T23:00:00Z', 900)]);
+
+      const result = getEnergyData(store, 'gas', september, 'm3');
+
+      expect(result.slots).toEqual([]);
+      expect(result.warnings).toEqual([
+        'The gas meter reading on 1 Oct 2026 is lower than the one on 1 Sept 2026, so the usage between them is missing.',
+      ]);
+    });
+
+    it('marks the half-hourly data too, for the insights', () => {
+      const result = getHalfHourlyData(setup(), 'gas', september, 'm3');
+      expect(result.fromMeterReads).toBe(true);
+      expect(result.slots).toHaveLength(30 * 48);
     });
   });
 

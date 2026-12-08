@@ -374,7 +374,12 @@ export const createApp = (deps: AppDeps): Hono => {
 
     // The same readings and question get the stored answer, so reloading the page costs nothing.
     // New readings change the prompt, and so the key.
-    const prompt = buildInsightPrompt({ slots: energy.slots, energyType: type, periodLabel: body.periodLabel });
+    const prompt = buildInsightPrompt({
+      slots: energy.slots,
+      energyType: type,
+      periodLabel: body.periodLabel,
+      fromMeterReads: energy.fromMeterReads,
+    });
     const key = insightCacheKey(prompt);
     const stored = store.getInsight(key);
     if (stored) return c.json({ ...stored.insight, generatedAt: new Date(stored.createdAt).toISOString() });
