@@ -22,6 +22,7 @@ const HEADINGS: Record<Bucket, string> = {
 const ReadingsTable: React.FC<{ rows: ChartData[]; bucket: Bucket }> = ({ rows, bucket }) => {
   const usageDigits = bucket === 'half-hour' || bucket === 'hour' ? 3 : 2;
   const showCar = rows.some(r => (r.evKwh ?? 0) > 0);
+  const showStanding = rows.some(r => (r.standingCharge ?? 0) > 0);
   const { page, totalPages, setPage, visible } = usePaged(rows, ROWS_PER_PAGE[bucket]);
 
   return (
@@ -45,6 +46,7 @@ const ReadingsTable: React.FC<{ rows: ChartData[]; bucket: Bucket }> = ({ rows, 
                 <th className="px-6 py-4 text-right">
                   {bucket === 'half-hour' ? 'Unit Rate (p/kWh)' : 'Avg. Unit Rate (p/kWh)'}
                 </th>
+                {showStanding && <th className="px-6 py-4 text-right">Standing (£)</th>}
                 <th className="px-6 py-4 text-right">Cost (£)</th>
               </tr>
             </thead>
@@ -61,6 +63,11 @@ const ReadingsTable: React.FC<{ rows: ChartData[]; bucket: Bucket }> = ({ rows, 
                   <td className="px-6 py-4 whitespace-nowrap text-right font-mono text-slate-700">
                     {row.unitRate === null ? '—' : row.unitRate.toFixed(2)}
                   </td>
+                  {showStanding && (
+                    <td className="px-6 py-4 whitespace-nowrap text-right font-mono text-slate-700">
+                      {row.standingCharge ? `£${row.standingCharge.toFixed(2)}` : '—'}
+                    </td>
+                  )}
                   <td className="px-6 py-4 whitespace-nowrap text-right font-mono font-semibold text-slate-900">£{row.cost.toFixed(2)}</td>
                 </tr>
               ))}

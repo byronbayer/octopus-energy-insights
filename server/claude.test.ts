@@ -63,3 +63,21 @@ describe('insightCacheKey', () => {
     expect(key).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe('standing charges in the prompt', () => {
+  it('adds them to the daily spend and the total, and says what they are', () => {
+    const dayOne = new Date(2026, 10, 10, 0, 0).getTime();
+    const slots = slotsFrom(dayOne, 60, 1, 20, 20).map(s => ({ ...s, standingCharge: 1 }));
+
+    expect(describeSlots(slots).split('\n')[0]).toBe(`${new Date(dayOne).toLocaleDateString('en-GB')}: 48.00kWh, Spend: £10.08`);
+
+    const prompt = buildInsightPrompt({ slots, energyType: 'electricity', periodLabel: 'last 30 days' });
+    expect(prompt).toContain("Total Spend: £12.60, of which £0.60 is standing charges (a fixed daily charge that using less doesn't reduce)");
+    expect(prompt).not.toContain('no standing charge');
+  });
+
+  it('says the spend is unit rates only when there are none', () => {
+    const prompt = buildInsightPrompt({ slots: [slot('2026-11-30T10:00:00Z', 1, 20, 20)], energyType: 'gas', periodLabel: 'today' });
+    expect(prompt).toContain('Total Spend (unit rates only, no standing charge): £0.20');
+  });
+});

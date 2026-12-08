@@ -200,6 +200,50 @@ describe('getEnergyData', () => {
     expect(result.warnings).toEqual(['2 readings have no matching unit rate, so their cost is missing from the totals.']);
   });
 
+  it('adds the stored standing charges to the slots and totals, apart from the unit-rate cost', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings('2026-11-01T00:00:00Z', new Array(96).fill(0.5)));
+    storeFlatRate(store, VAR, 20, 50.2);
+
+    const result = getEnergyData(
+      store,
+      'electricity',
+      { kind: 'range', from: '2026-11-01T00:00:00Z', to: '2026-11-03T00:00:00Z' },
+      'm3',
+    );
+
+    // Two days of readings carry two days of standing charge.
+    expect(result.summary.totalCost).toBe(960);
+    expect(result.summary.standingCharge).toBeCloseTo(100.4, 9);
+    expect(result.summary.averageRate).toBe(20);
+    expect(result.slots[0].standingCharge).toBeCloseTo(50.2 / 48, 9);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('warns when a tariff has unit rates but no standing charge', () => {
+    const store = newStore();
+    store.saveAccount(accountOf(importPoint), 0);
+    storeReadings(store, importPoint, 'S1', readings('2026-11-01T00:00:00Z', [1, 1]));
+    store.saveRates(
+      makeTariffRates(VAR, { standard: [{ value: 20, validFrom: '2026-01-01T00:00:00Z', validTo: null }] }),
+      Date.parse('2027-01-01T00:00:00Z'),
+    );
+
+    const result = getEnergyData(
+      store,
+      'electricity',
+      { kind: 'range', from: '2026-11-01T00:00:00Z', to: '2026-11-02T00:00:00Z' },
+      'm3',
+    );
+
+    expect(result.summary.totalCost).toBe(40);
+    expect(result.summary).not.toHaveProperty('standingCharge');
+    expect(result.warnings).toEqual([
+      '2 readings have no matching standing charge, so their share of the standing charge is missing from the spend.',
+    ]);
+  });
+
   it('fails clearly when the account has no meters of the requested type', () => {
     const store = newStore();
     store.saveAccount(accountOf(importPoint), 0);

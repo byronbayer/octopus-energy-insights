@@ -1,6 +1,6 @@
 # Octopus Energy Insights
 
-A self-hosted dashboard for Octopus Energy smart meter data. A small server downloads your half-hourly usage and unit rates into a SQLite database on a schedule, and serves a password-protected web app that shows usage and cost for electricity and gas. It runs as one Docker container on a computer at home.
+A self-hosted dashboard for Octopus Energy smart meter data. A small server downloads your half-hourly usage, unit rates and standing charges into a SQLite database on a schedule, and serves a password-protected web app that shows usage and cost for electricity and gas. It runs as one Docker container on a computer at home.
 
 - Usage, cost and unit rates by half hour, hour, day, week or month, compared with the previous period or the same period last year.
 - Optional AI insights and recommendations from Claude.
@@ -236,7 +236,8 @@ API keys aren't environment variables. You enter them in the app, which stores t
 - **Comparisons.** The totals show how they changed against either the previous period of the same length (the previous calendar month or months, when you are viewing whole months) or the same period last year. If the period is still in progress, for example this month, the earlier period is cut to the same number of days. Lower is better for every figure, so a fall shows in green and a rise in red.
 - **Daily Average** is the usage and spend divided by the days that have readings, so periods of different lengths compare fairly.
 - **Always-on** is a typical quiet half hour of the house (the 10th percentile, leaving out car charging) times 48, as kWh a day. Its watts and yearly cost (at the period's average rate) show what runs all the time, such as fridges, routers and standby. Electricity only.
-- **Cost** uses the tariff each supply point was on at the time of each reading. It covers unit rates only, not standing charges. Where a tariff lists separate Direct Debit prices, those are used.
+- **Cost** uses the tariff each supply point was on at the time of each reading. Where a tariff lists separate Direct Debit prices, those are used.
+- **Standing charges** are included in the spend, the daily average, the chart and the table (in its own Standing column). Each half hour with a reading carries a 48th of that day's standing charge, so a period is charged for the days it has readings, and a day missing some readings is charged for part of the day. The average unit rate leaves standing charges out, as they aren't charged per kWh. After you update, the next sync downloads standing charges for all your past tariffs.
 - **Economy 7** night hours are taken as 00:30 to 07:30 GMT. The real hours depend on your meter and region.
 - **Gas** from SMETS2 meters is reported in m³ and converted to kWh with a typical calorific value of 39.5 MJ/m³. If your gas meter is SMETS1 (reports kWh), choose that next to the Gas button.
 - **Export meters** (for example, solar export) are left out of the usage totals.
@@ -260,7 +261,7 @@ With a myenergi zappi set up, each sync downloads the zappi's minute-by-minute c
 
 ### AI insights
 
-With an Anthropic API key set, the dashboard asks Claude to analyse the period on screen. The server sends the totals (usage, spend, average unit rate, peak half hour, and car charging if any), the period's name, and the readings: each half hour for up to a day, otherwise daily totals. Nothing identifying is sent, such as your address or account number. Each answer is stored in the database, keyed on the exact question, so reloading the page or viewing the same period again doesn't call Claude again. A new question, and a new call, happens only when the readings in the period change. Stored answers are dropped after 90 days.
+With an Anthropic API key set, the dashboard asks Claude to analyse the period on screen. The server sends the totals (usage, spend and its standing charges, average unit rate, peak half hour, and car charging if any), the period's name, and the readings: each half hour for up to a day, otherwise daily totals. Nothing identifying is sent, such as your address or account number. Each answer is stored in the database, keyed on the exact question, so reloading the page or viewing the same period again doesn't call Claude again. A new question, and a new call, happens only when the readings in the period change. Stored answers are dropped after 90 days.
 
 ![The AI insights panel: Claude's summary, trend and estimated saving, beside a checklist of three recommendations](docs/screenshots/insights.png)
 

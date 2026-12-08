@@ -61,8 +61,8 @@ const toRates = (rows: StoredRate[]): Rate[] =>
  * priced with the tariff its point was on at the time, and supply points are summed per half hour.
  * For electricity, stored EV charging is marked within the readings, and left out of the cost on a
  * Drive Pack tariff.
- * Returns the slots, the span they cover (null when there are no readings) and how many readings
- * had no matching rate.
+ * Returns the slots, the span they cover (null when there are no readings), how many readings had no
+ * matching unit rate, and how many had a unit rate but no standing charge.
  */
 const priceWindow = (
   store: Store,
@@ -71,7 +71,7 @@ const priceWindow = (
   gasUnit: GasUnit,
   from: number,
   to: number,
-): { slots: PricedSlot[]; range: TimeRange | null; unpriced: number } => {
+): { slots: PricedSlot[]; range: TimeRange | null; unpriced: number; missingStandingCharge: number } => {
   // 1. Readings for every point, converted to kWh. A meter swap can leave two serials covering the
   //    same half hour, so duplicates are removed per point (meters listed later on the account win).
   const perPoint: PointReadings[] = points.map(point => {
@@ -88,9 +88,9 @@ const priceWindow = (
   });
 
   const range = readingsSpan(perPoint.flatMap(p => p.readings));
-  if (!range) return { slots: [], range: null, unpriced: 0 };
+  if (!range) return { slots: [], range: null, unpriced: 0, missingStandingCharge: 0 };
 
-  // 2. Unit rates for every tariff in force while there are readings.
+  // 2. Unit rates and standing charges for every tariff in force while there are readings.
   const tariffRanges = new Map<string, { from: number; to: number }>();
   for (const { point, readings } of perPoint) {
     const span = readingsSpan(readings);
@@ -115,14 +115,15 @@ const priceWindow = (
         standard: toRates(rows.filter(x => x.rateType === 'standard')),
         day: toRates(rows.filter(x => x.rateType === 'day')),
         night: toRates(rows.filter(x => x.rateType === 'night')),
+        standing: toRates(rows.filter(x => x.rateType === 'standing')),
       }),
     );
   }
 
   // 3. Price and combine. EV charging is part of the electricity readings, so it only applies there.
   const ev = type === 'electricity' ? store.evChargingBetween(from, to) : new Map<number, number>();
-  const { slots, unpriced } = buildPricedSlots(perPoint, tariffs, ev);
-  return { slots, range, unpriced };
+  const { slots, unpriced, missingStandingCharge } = buildPricedSlots(perPoint, tariffs, ev);
+  return { slots, range, unpriced, missingStandingCharge };
 };
 
 interface LoadedWindow extends HalfHourlyData {
@@ -160,10 +161,16 @@ const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit:
   const window: TimeRange = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
   const points = selectImportPoints(candidates, type, window);
 
-  const { slots, range, unpriced } = priceWindow(store, points, type, gasUnit, from, to);
+  const { slots, range, unpriced, missingStandingCharge } = priceWindow(store, points, type, gasUnit, from, to);
   if (unpriced > 0) {
     warnings.push(
       `${unpriced} reading${unpriced === 1 ? ' has' : 's have'} no matching unit rate, so ${unpriced === 1 ? 'its' : 'their'} cost is missing from the totals.`,
+    );
+  }
+  if (missingStandingCharge > 0) {
+    const one = missingStandingCharge === 1;
+    warnings.push(
+      `${missingStandingCharge} reading${one ? ' has' : 's have'} no matching standing charge, so ${one ? 'its' : 'their'} share of the standing charge is missing from the spend.`,
     );
   }
   return { points, slots, range, warnings, from, to };

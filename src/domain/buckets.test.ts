@@ -93,6 +93,17 @@ describe('aggregateSlots', () => {
     );
   });
 
+  it('sums standing charges apart from the cost, so the unit rate is unchanged', () => {
+    const slots: PricedSlot[] = [
+      { ...slot(new Date(2026, 10, 30, 1, 0), 1, 25, 25), standingCharge: 1.05 },
+      { ...slot(new Date(2026, 10, 30, 1, 30), 1, 25, 25), standingCharge: 1.05 },
+      slot(new Date(2026, 11, 1, 1, 0), 1, 25, 25),
+    ];
+    const [first, second] = aggregateSlots(slots, 'day');
+    expect(first).toEqual(expect.objectContaining({ cost: 50, standingCharge: 2.1, unitRate: 25 }));
+    expect(second).not.toHaveProperty('standingCharge');
+  });
+
   it('returns half-hourly slots unchanged', () => {
     const slots = [slot(new Date(2026, 10, 30, 0, 0), 1, 20, 20)];
     expect(aggregateSlots(slots, 'half-hour')).toBe(slots);

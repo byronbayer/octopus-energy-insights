@@ -42,11 +42,15 @@ export const storeReadings = (
   readings: Reading[],
 ): void => store.saveReadings(point.id, serial, point.type ?? 'electricity', readings, `readings:${point.id}:${serial}`);
 
-/** Stores a single flat standard rate for a tariff, valid from the start of 2026 with no end. */
-export const storeFlatRate = (store: Store, tariffCode: string, pencePerKwh: number): void =>
+/**
+ * Stores a single flat standard rate and standing charge for a tariff, valid from the start of 2026
+ * with no end. The standing charge is none (0p a day) unless given.
+ */
+export const storeFlatRate = (store: Store, tariffCode: string, pencePerKwh: number, pencePerDay = 0): void =>
   store.saveRates(
     makeTariffRates(tariffCode, {
       standard: [{ value: pencePerKwh, validFrom: '2026-01-01T00:00:00Z', validTo: null }],
+      standing: [{ value: pencePerDay, validFrom: '2026-01-01T00:00:00Z', validTo: null }],
     }),
     Date.parse('2027-01-01T00:00:00Z'),
   );

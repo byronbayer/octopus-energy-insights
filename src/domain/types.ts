@@ -74,7 +74,10 @@ export interface Reading {
   value: number;
 }
 
-/** A unit rate in pence per kWh including VAT, valid from validFrom (inclusive) to validTo (exclusive). */
+/**
+ * A price including VAT, valid from validFrom (inclusive) to validTo (exclusive): pence per kWh for a
+ * unit rate, pence per day for a standing charge.
+ */
 export interface Rate {
   validFrom: string;
   validTo: string | null;
@@ -82,12 +85,17 @@ export interface Rate {
   paymentMethod?: string | null;
 }
 
-/** Unit rates for one tariff, sorted by validFrom. Two-rate tariffs (e.g. Economy 7) use day and night. */
+/**
+ * Prices for one tariff, each list sorted by validFrom. Two-rate tariffs (e.g. Economy 7) use day and
+ * night unit rates; the rest use standard.
+ */
 export interface TariffRates {
   tariffCode: string;
   standard: Rate[];
   day: Rate[];
   night: Rate[];
+  /** Standing charges, in pence per day. */
+  standing: Rate[];
 }
 
 /** Usage and cost for one half hour, summed across every import supply point being viewed. */
@@ -95,8 +103,13 @@ export interface PricedSlot {
   startAt: string;
   endAt: string;
   kwh: number;
-  /** Pence, including VAT. Readings without a matching rate add nothing. */
+  /** Pence, including VAT, at the unit rates only. Readings without a matching rate add nothing. */
   cost: number;
+  /**
+   * Pence, including VAT: each supply point's daily standing charge spread evenly over the day's 48
+   * half hours, for the points with a reading here. Not in `cost`. Absent when there was none.
+   */
+  standingCharge?: number;
   /** Pence per kWh, or null when no reading in this slot had a matching rate. */
   unitRate: number | null;
   /** Part of `kwh` that went into the car, from the EV charger. Absent when there was none. */
@@ -110,8 +123,10 @@ export interface PricedSlot {
 
 export interface EnergySummary {
   totalKwh: number;
-  /** Pence. */
+  /** Pence, at the unit rates only. */
   totalCost: number;
+  /** Pence: standing charges for the half hours with readings. Not in totalCost. Absent when there were none. */
+  standingCharge?: number;
   /** Pence per kWh, over the kWh that are charged per kWh. */
   averageRate: number;
   peakKwh: number;
@@ -182,8 +197,10 @@ export interface ChartData {
   axisLabel: string;
   tooltipLabel: string;
   consumption: number;
-  /** Pounds. */
+  /** Pounds: everything this time cost, at the unit rates plus standing charges. */
   cost: number;
+  /** Pounds: the part of `cost` that is standing charges. Absent when there was none. */
+  standingCharge?: number;
   /** Pence per kWh, or null when unknown. */
   unitRate: number | null;
   /** Car charging within `consumption`, in kWh. Absent when there was none. */

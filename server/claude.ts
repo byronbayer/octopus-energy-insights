@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
-import { summarise } from '../src/domain/slots';
+import { summarise, totalSpend } from '../src/domain/slots';
 import type { EnergyInsight, EnergyType, PricedSlot } from '../src/domain/types';
 
 const CLAUDE_MODEL = 'claude-opus-5-5';
@@ -54,7 +54,7 @@ export const describeSlots = (slots: PricedSlot[]): string => {
     const day = new Date(s.startAt).toLocaleDateString('en-GB');
     const totals = daily.get(day) ?? { kwh: 0, cost: 0 };
     totals.kwh += s.kwh;
-    totals.cost += s.cost;
+    totals.cost += s.cost + (s.standingCharge ?? 0);
     daily.set(day, totals);
   }
   return [...daily]
@@ -88,7 +88,11 @@ export const buildInsightPrompt = ({ slots, energyType, periodLabel }: InsightRe
 
     Overall Stats:
     - Total Consumption: ${summary.totalKwh.toFixed(2)} kWh
-    - Total Spend (unit rates only, no standing charge): £${(summary.totalCost / 100).toFixed(2)}
+    ${
+      summary.standingCharge
+        ? `- Total Spend: £${(totalSpend(summary) / 100).toFixed(2)}, of which £${(summary.standingCharge / 100).toFixed(2)} is standing charges (a fixed daily charge that using less doesn't reduce)`
+        : `- Total Spend (unit rates only, no standing charge): £${(summary.totalCost / 100).toFixed(2)}`
+    }
     - Average Unit Rate: ${summary.averageRate.toFixed(2)} p/kWh
     - Highest 30-min usage: ${summary.peakKwh.toFixed(2)} kWh${evLine}
 

@@ -1,4 +1,4 @@
-import { withEv } from './slots';
+import { withEv, withStandingCharge } from './slots';
 import type { Bucket, PricedSlot } from './types';
 
 const MINUTE_MS = 60 * 1000;
@@ -47,6 +47,7 @@ export const bucketEnd = (startMs: number, bucket: Bucket): number => {
 interface Group {
   kwh: number;
   cost: number;
+  standingCharge: number;
   ratedKwh: number;
   ratedCost: number;
   rates: number[];
@@ -66,11 +67,12 @@ export const aggregateSlots = (slots: PricedSlot[], bucket: Bucket): PricedSlot[
     const start = bucketStart(Date.parse(slot.startAt), bucket);
     let group = groups.get(start);
     if (!group) {
-      group = { kwh: 0, cost: 0, ratedKwh: 0, ratedCost: 0, rates: [], evKwh: 0, includedKwh: 0 };
+      group = { kwh: 0, cost: 0, standingCharge: 0, ratedKwh: 0, ratedCost: 0, rates: [], evKwh: 0, includedKwh: 0 };
       groups.set(start, group);
     }
     group.kwh += slot.kwh;
     group.cost += slot.cost;
+    group.standingCharge += slot.standingCharge ?? 0;
     group.evKwh += slot.evKwh ?? 0;
     group.includedKwh += slot.includedKwh ?? 0;
     if (slot.unitRate !== null) {
@@ -87,16 +89,19 @@ export const aggregateSlots = (slots: PricedSlot[], bucket: Bucket): PricedSlot[
       let unitRate: number | null = null;
       if (g.ratedKwh > 0) unitRate = g.ratedCost / g.ratedKwh;
       else if (g.rates.length > 0) unitRate = g.rates.reduce((a, b) => a + b, 0) / g.rates.length;
-      return withEv(
-        {
-          startAt: new Date(start).toISOString(),
-          endAt: new Date(bucketEnd(start, bucket)).toISOString(),
-          kwh: g.kwh,
-          cost: g.cost,
-          unitRate,
-        },
-        g.evKwh,
-        g.includedKwh,
+      return withStandingCharge(
+        withEv(
+          {
+            startAt: new Date(start).toISOString(),
+            endAt: new Date(bucketEnd(start, bucket)).toISOString(),
+            kwh: g.kwh,
+            cost: g.cost,
+            unitRate,
+          },
+          g.evKwh,
+          g.includedKwh,
+        ),
+        g.standingCharge,
       );
     });
 };

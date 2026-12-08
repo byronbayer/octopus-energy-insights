@@ -1,7 +1,7 @@
-import { allSupplyPoints } from '../src/domain/supplyPoints';
+import { allSupplyPoints, isExportTariff } from '../src/domain/supplyPoints';
 import type { EnergyType, OctopusAccount, SupplyPoint } from '../src/domain/types';
 import { createMyEnergiClient, toHalfHours } from './myenergi';
-import { fetchAccount, fetchReadings, fetchTariffRates } from './octopus';
+import { fetchAccount, fetchReadings, fetchStandingCharges, fetchTariffRates } from './octopus';
 import type { MyEnergiCredentials, Store } from './store';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -148,6 +148,16 @@ const syncReadings = async (
   }
 };
 
+/**
+ * The two kinds of price downloaded for each tariff. Each records its own progress, so standing
+ * charges, added later, are downloaded from the start for tariffs whose unit rates are already stored.
+ */
+const PRICE_DOWNLOADS = [
+  { stateKey: 'rates', label: 'unit rates', fetch: fetchTariffRates, forExport: true },
+  // Export tariffs pay for what is exported and have no standing charge.
+  { stateKey: 'standing', label: 'standing charges', fetch: fetchStandingCharges, forExport: false },
+] as const;
+
 const syncRates = async (
   store: Store,
   account: OctopusAccount,
@@ -157,20 +167,24 @@ const syncRates = async (
 ): Promise<void> => {
   for (const [tariffCode, plan] of planTariffs(account)) {
     const end = plan.to ?? now + RATES_LOOKAHEAD_MS;
-    const covered = store.getState(`rates:${tariffCode}`);
-    // Older versions counted the look-ahead as stored, so never start after now.
-    const start = covered !== null ? Math.max(plan.from, Math.min(covered, now)) : plan.from;
+    for (const download of PRICE_DOWNLOADS) {
+      if (!download.forExport && isExportTariff(tariffCode)) continue;
+      const stateKey = `${download.stateKey}:${tariffCode}`;
+      const covered = store.getState(stateKey);
+      // Older versions counted the look-ahead as stored, so never start after now.
+      const start = covered !== null ? Math.max(plan.from, Math.min(covered, now)) : plan.from;
 
-    try {
-      for (let from = start; from < end; from += CHUNK_MS) {
-        const to = Math.min(from + CHUNK_MS, end);
-        state.progress = `Downloading unit rates for tariff ${tariffCode} (${monthLabel(from)})`;
-        const rates = await fetchTariffRates(tariffCode, plan.type, new Date(from).toISOString(), new Date(to).toISOString());
-        // Rates after now may not be published yet, so the next sync asks for them again.
-        store.saveRates(rates, Math.min(to, now));
+      try {
+        for (let from = start; from < end; from += CHUNK_MS) {
+          const to = Math.min(from + CHUNK_MS, end);
+          state.progress = `Downloading ${download.label} for tariff ${tariffCode} (${monthLabel(from)})`;
+          const rates = await download.fetch(tariffCode, plan.type, new Date(from).toISOString(), new Date(to).toISOString());
+          // Rates after now may not be published yet, so the next sync asks for them again.
+          store.saveRates(rates, Math.min(to, now), stateKey);
+        }
+      } catch (e) {
+        warnings.push(`Couldn't download ${download.label} for tariff ${tariffCode}: ${errorMessage(e)}`);
       }
-    } catch (e) {
-      warnings.push(`Couldn't download unit rates for tariff ${tariffCode}: ${errorMessage(e)}`);
     }
   }
 };
@@ -223,9 +237,9 @@ const syncEvCharging = async (
 
 /**
  * Downloads everything new from Octopus into the database: the account, then readings for every
- * meter, then unit rates for every tariff, then (if set up) EV charging from myenergi. The first run
- * fetches all history; later runs start 48 hours before what is already stored. Only one run
- * happens at a time per store.
+ * meter, then unit rates and standing charges for every tariff, then (if set up) EV charging from
+ * myenergi. The first run fetches all history; later runs start 48 hours before what is already
+ * stored. Only one run happens at a time per store.
  */
 export const runSync = async (store: Store, options: SyncOptions = {}): Promise<SyncOutcome> => {
   const clock = options.now ?? Date.now;

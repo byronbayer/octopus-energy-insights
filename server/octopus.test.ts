@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readings, supplyPoint } from '../src/domain/testData';
-import { clearOctopusSession, fetchAccount, fetchReadings, fetchTariffRates } from './octopus';
+import { clearOctopusSession, fetchAccount, fetchReadings, fetchStandingCharges, fetchTariffRates, RATE_START_OF_TIME } from './octopus';
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -372,5 +372,51 @@ describe('fetchTariffRates', () => {
       ['2026-11-01T00:00:00Z', 20],
       ['2026-11-15T00:00:00Z', 24],
     ]);
+  });
+});
+
+describe('fetchStandingCharges', () => {
+  it('fetches the standing charges of an electricity or gas tariff, keeping the Direct Debit price', async () => {
+    const calls = stubFetch(() =>
+      json({
+        next: null,
+        results: [
+          { value_inc_vat: 52.1, valid_from: '2026-10-01T00:00:00Z', valid_to: null, payment_method: 'NON_DIRECT_DEBIT' },
+          { value_inc_vat: 50.2, valid_from: '2026-10-01T00:00:00Z', valid_to: null, payment_method: 'DIRECT_DEBIT' },
+        ],
+      }),
+    );
+
+    const electricity = await fetchStandingCharges('E-1R-VAR-22-11-01-C', 'electricity', '2026-11-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+    const gas = await fetchStandingCharges('G-1R-VAR-22-11-01-C', 'gas', '2026-11-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+
+    expect(calls.map(c => c.url.pathname)).toEqual([
+      '/v1/products/VAR-22-11-01/electricity-tariffs/E-1R-VAR-22-11-01-C/standing-charges/',
+      '/v1/products/VAR-22-11-01/gas-tariffs/G-1R-VAR-22-11-01-C/standing-charges/',
+    ]);
+    expect(calls[0].url.searchParams.get('period_from')).toBe('2026-11-01T00:00:00.000Z');
+    expect(calls[0].url.searchParams.get('period_to')).toBe('2026-12-01T00:00:00.000Z');
+    expect(electricity.standing.map(r => r.value)).toEqual([50.2]);
+    expect(electricity.standard).toEqual([]);
+    expect(gas.tariffCode).toBe('G-1R-VAR-22-11-01-C');
+  });
+});
+
+describe('rates with no start date', () => {
+  it('treats a missing valid_from, as older tariffs send, as applying from the start', async () => {
+    stubFetch(() =>
+      json({
+        next: null,
+        results: [
+          { value_inc_vat: 19.1, valid_from: null, valid_to: null, payment_method: null },
+        ],
+      }),
+    );
+
+    const standing = await fetchStandingCharges('E-1R-FIX-12M-20-02-12-B', 'electricity', '2020-05-10T00:00:00.000Z', '2020-08-08T00:00:00.000Z');
+    const unit = await fetchTariffRates('E-1R-FIX-12M-20-02-12-B', 'electricity', '2020-05-10T00:00:00.000Z', '2020-08-08T00:00:00.000Z');
+
+    expect(standing.standing).toEqual([{ value: 19.1, validFrom: RATE_START_OF_TIME, validTo: null, paymentMethod: null }]);
+    expect(unit.standard[0].validFrom).toBe(RATE_START_OF_TIME);
   });
 });
