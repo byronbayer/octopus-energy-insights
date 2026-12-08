@@ -2,7 +2,7 @@ import type { MeterRead } from '../src/domain/meterReads';
 import { compareAgreementsNewestFirst, isVoidAgreement } from '../src/domain/portfolio';
 import { makeTariffRates } from '../src/domain/pricing';
 import { isExportTariff, isTwoRateTariff, productCodeFromTariff } from '../src/domain/supplyPoints';
-import type { Agreement, EnergyType, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
+import type { Agreement, EnergyType, GasUnit, OctopusAccount, Rate, Reading, SupplyPoint, TariffRates } from '../src/domain/types';
 
 // Octopus moved its API from api.octopus.energy in late 2026. The old address now answers some
 // requests with HTTP 410 and a pointer here.
@@ -285,16 +285,35 @@ export const HUNDRED_CUBIC_FEET_IN_M3 = 2.8316846592;
 /** Readings asked for per GraphQL request. */
 const METER_READS_PAGE = 100;
 
-/** Every gas meter reading Octopus holds, per supply point (MPRN). */
+/** Every gas meter reading Octopus holds, per supply point (MPRN), and what each meter sends. */
 export interface PointMeterReads {
   pointId: string;
   reads: MeterRead[];
+  /**
+   * The unit each meter's half-hourly readings come in, by serial number, or null when Octopus doesn't
+   * say what kind of meter it is.
+   */
+  units: Record<string, GasUnit | null>;
 }
+
+/**
+ * Octopus's half-hourly gas readings are in kWh from a SMETS1 meter and in m³ from a SMETS2 meter.
+ * Its `mechanism` code says which a meter is. Other kinds (credit, prepayment and so on) send no
+ * half-hourly readings, so there is nothing to convert and the unit is unknown.
+ */
+export const gasUnitOfMechanism = (mechanism: string | null | undefined): GasUnit | null => {
+  if (mechanism === 'S1') return 'kwh';
+  if (mechanism === 'S2') return 'm3';
+  return null;
+};
 
 interface GraphqlGasMeters {
   account?: {
     properties?: Array<{
-      gasMeterPoints?: Array<{ mprn?: string | null; meters?: Array<{ id: string; serialNumber: string; imperial?: boolean | null }> }>;
+      gasMeterPoints?: Array<{
+        mprn?: string | null;
+        meters?: Array<{ id: string; serialNumber: string; imperial?: boolean | null; mechanism?: string | null }>;
+      }>;
     }>;
   };
 }
@@ -319,7 +338,8 @@ interface GraphqlGasReadings {
 /**
  * The register readings of every gas meter on the account, old meters included: the readings the
  * customer submitted, Octopus's estimates, and those taken at a meter exchange or change of supplier.
- * Values are in m³. Only GraphQL has these; the REST API has half-hourly consumption only.
+ * Values are in m³. Only GraphQL has these; the REST API has half-hourly consumption only. Also says
+ * which unit each meter's half-hourly readings are in.
  */
 export const fetchGasMeterReads = async (
   apiKey: string,
@@ -330,7 +350,7 @@ export const fetchGasMeterReads = async (
   const list = await graphql<GraphqlGasMeters>(
     `query GasMeters($account: String!) {
       account(accountNumber: $account) {
-        properties { gasMeterPoints { mprn meters(includeInactive: true) { id serialNumber imperial } } }
+        properties { gasMeterPoints { mprn meters(includeInactive: true) { id serialNumber imperial mechanism } } }
       }
     }`,
     { account: accountNumber },
@@ -342,7 +362,9 @@ export const fetchGasMeterReads = async (
   for (const point of (list.account?.properties ?? []).flatMap(p => p.gasMeterPoints ?? [])) {
     if (!point.mprn) continue;
     const reads: MeterRead[] = [];
+    const units: Record<string, GasUnit | null> = {};
     for (const meter of point.meters ?? []) {
+      units[meter.serialNumber] = gasUnitOfMechanism(meter.mechanism);
       const toM3 = meter.imperial ? HUNDRED_CUBIC_FEET_IN_M3 : 1;
       let after: string | null = null;
       do {
@@ -382,7 +404,7 @@ export const fetchGasMeterReads = async (
         after = readings?.pageInfo.hasNextPage ? readings.pageInfo.endCursor : null;
       } while (after);
     }
-    result.push({ pointId: point.mprn, reads: reads.sort((a, b) => Date.parse(a.readAt) - Date.parse(b.readAt)) });
+    result.push({ pointId: point.mprn, reads: reads.sort((a, b) => Date.parse(a.readAt) - Date.parse(b.readAt)), units });
   }
   return result;
 };

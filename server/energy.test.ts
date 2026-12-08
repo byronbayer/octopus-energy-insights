@@ -385,6 +385,22 @@ describe('getEnergyData', () => {
       expect(result.slots[0].kwh).toBe(1.0);
       expect(result.slots[0].cost).toBe(6);
     });
+
+    it("asks for the unit only when Octopus doesn't say what kind of meter sent the readings", () => {
+      expect(getEnergyData(setup(), 'gas', latest24h, 'm3').gasUnitUnknown).toBe(true);
+    });
+
+    it("uses each meter's own unit, whatever the setting says", () => {
+      const smets1 = setup();
+      smets1.saveGasMeterUnits({ G1: 'kwh' });
+      const result = getEnergyData(smets1, 'gas', latest24h, 'm3');
+      expect(result.slots[0].kwh).toBe(1.0);
+      expect(result.gasUnitUnknown).toBeUndefined();
+
+      const smets2 = setup();
+      smets2.saveGasMeterUnits({ G1: 'm3' });
+      expect(getEnergyData(smets2, 'gas', latest24h, 'kwh').slots[0].kwh).toBeCloseTo(11.22, 2);
+    });
   });
 
   describe('gas from meter readings', () => {
@@ -416,19 +432,71 @@ describe('getEnergyData', () => {
       return store;
     };
 
-    it('shares the usage between two readings evenly over its days, and prices it with standing charges', () => {
+    it('totals the usage between two readings, priced with standing charges', () => {
       const result = getEnergyData(setup(), 'gas', september, 'kwh');
 
       expect(result.fromMeterReads).toBe(true);
-      expect(result.bucket).toBe('day');
-      expect(result.slots).toHaveLength(30);
       // 300 m³ over 30 days, whatever the gas unit setting says about half-hourly readings.
       expect(result.summary.totalKwh).toBeCloseTo(gasM3ToKwh(300), 6);
-      expect(result.slots[0].kwh).toBeCloseTo(gasM3ToKwh(10), 6);
       expect(result.summary.totalCost).toBeCloseTo(gasM3ToKwh(300) * 6, 6);
       expect(result.summary.standingCharge).toBeCloseTo(30 * 30, 6);
       expect(result.summary.halfHours).toBe(30 * 48);
       expect(result.warnings).toEqual([]);
+    });
+
+    it('groups the chart by the gaps between readings, each priced over the whole gap', () => {
+      const result = getEnergyData(setup(), 'gas', september, 'm3');
+
+      expect(result.bucket).toBe('reading');
+      expect(result.slots).toHaveLength(1);
+      const [gap] = result.slots;
+      expect(gap.startAt).toBe('2026-08-31T23:00:00.000Z');
+      expect(gap.endAt).toBe('2026-09-30T23:00:00.000Z');
+      expect(gap.kwh).toBeCloseTo(gasM3ToKwh(300), 6);
+      expect(gap.cost).toBeCloseTo(gasM3ToKwh(300) * 6, 6);
+      expect(gap.standingCharge).toBeCloseTo(30 * 30, 6);
+      expect(gap.unitRate).toBeCloseTo(6, 6);
+    });
+
+    it('lists every reading in the gaps shown, newest first, with what each actual one ends', () => {
+      const rows = getEnergyData(setup(), 'gas', september, 'm3').meterReadings;
+
+      expect(rows?.map(r => [r.readAt, r.status])).toEqual([
+        ['2026-09-30T23:00:00.000Z', 'used'],
+        ['2026-09-14T23:00:00.000Z', 'estimate'],
+        ['2026-08-31T23:00:00.000Z', 'first'],
+      ]);
+      const since = rows?.[0].since;
+      expect(since?.from).toBe('2026-08-31T23:00:00.000Z');
+      expect(since?.m3).toBe(300);
+      expect(since?.kwh).toBeCloseTo(gasM3ToKwh(300), 6);
+      expect(since?.spend).toBeCloseTo(gasM3ToKwh(300) * 6 + 30 * 30, 6);
+    });
+
+    it('also shows the usage up to the oldest reading listed, from a gap before the period', () => {
+      const store = setup();
+      store.replaceMeterReads('GAS-1', [
+        read('2026-07-31T23:00:00Z', 700),
+        read('2026-08-31T23:00:00Z', 1000),
+        read('2026-09-30T23:00:00Z', 1300),
+      ]);
+
+      const result = getEnergyData(store, 'gas', september, 'm3');
+
+      expect(result.slots).toHaveLength(1);
+      expect(result.meterReadings?.map(r => [r.readAt, r.since?.m3])).toEqual([
+        ['2026-09-30T23:00:00.000Z', 300],
+        ['2026-08-31T23:00:00.000Z', 300],
+      ]);
+      expect(result.meterReadings?.[1].since?.from).toBe('2026-07-31T23:00:00.000Z');
+    });
+
+    it('shows a whole gap that reaches outside a short period, but totals only the period', () => {
+      const result = getEnergyData(setup(), 'gas', { kind: 'latest', timeframe: '7d' }, 'm3');
+
+      expect(result.slots).toHaveLength(1);
+      expect(result.slots[0].kwh).toBeCloseTo(gasM3ToKwh(300), 6);
+      expect(result.summary.totalKwh).toBeCloseTo(gasM3ToKwh(70), 6);
     });
 
     it('ends a latest view at the newest actual meter reading', () => {
@@ -444,6 +512,8 @@ describe('getEnergyData', () => {
       const result = getEnergyData(store, 'gas', september, 'kwh');
 
       expect(result.fromMeterReads).toBeUndefined();
+      expect(result.meterReadings).toBeUndefined();
+      expect(result.bucket).toBe('day');
       expect(result.summary.totalKwh).toBe(2);
     });
 

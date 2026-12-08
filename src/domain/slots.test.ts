@@ -187,6 +187,7 @@ describe('toChartData', () => {
     ['day', new Date(2026, 10, 30), new Date(2026, 11, 1), '30 Nov', 'Mon 30 Nov 2026'],
     ['week', new Date(2026, 10, 30), new Date(2026, 11, 7), '30 Nov', 'Week from Mon 30 Nov 2026'],
     ['month', new Date(2026, 10, 1), new Date(2026, 11, 1), 'Nov 2026', 'November 2026'],
+    ['reading', new Date(2026, 10, 1), new Date(2026, 11, 2), '2 Dec 26', '1 Nov 2026 to 2 Dec 2026 (31 days)'],
   ])('labels a %s bucket for the axis and the tooltip', (bucket, start, end, axisLabel, tooltipLabel) => {
     const [chart] = toChartData([slotOf(start, end)], bucket);
     expect(chart.axisLabel).toBe(axisLabel);

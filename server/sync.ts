@@ -150,7 +150,8 @@ const syncReadings = async (
 
 /**
  * Downloads the register readings of every gas meter: what a customer submits for a meter that
- * doesn't send half-hourly readings, and what is read at a meter exchange. There are only a few a
+ * doesn't send half-hourly readings, and what is read at a meter exchange. Also records whether each
+ * meter is SMETS1 or SMETS2, which decides the unit of its half-hourly readings. There are only a few a
  * year, so the whole list is downloaded each time, which also picks up readings Octopus has since
  * corrected or rejected. Readings for supply points no longer on the account are kept.
  */
@@ -165,8 +166,10 @@ const syncGasMeterReads = async (
   if (gasPoints.size === 0) return;
   try {
     state.progress = 'Downloading gas meter readings';
-    for (const { pointId, reads } of await fetchGasMeterReads(apiKey, account.number)) {
-      if (gasPoints.has(pointId)) store.replaceMeterReads(pointId, reads);
+    for (const { pointId, reads, units } of await fetchGasMeterReads(apiKey, account.number)) {
+      if (!gasPoints.has(pointId)) continue;
+      store.replaceMeterReads(pointId, reads);
+      store.saveGasMeterUnits(units);
     }
   } catch (e) {
     warnings.push(`Couldn't download gas meter readings: ${errorMessage(e)}`);

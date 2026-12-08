@@ -7,6 +7,7 @@ const UNITS: Record<Bucket, string> = {
   day: 'day',
   week: 'week',
   month: 'month',
+  reading: 'gap between meter readings',
 };
 
 interface SelectedPointCardProps {

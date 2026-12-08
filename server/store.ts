@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Db } from './db';
 import { decryptSecret, deriveKey, encryptSecret, isEncrypted, newSalt, SALT_SETTING } from './secrets';
 import type { MeterRead } from '../src/domain/meterReads';
-import type { EnergyInsight, EnergyType, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
+import type { EnergyInsight, EnergyType, GasUnit, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
 
 /** How long a stored Claude answer is kept. */
 export const INSIGHT_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
@@ -57,6 +57,7 @@ const SETTING = {
   myenergiSerial: 'myenergi_serial',
   myenergiApiKey: 'myenergi_api_key',
   myenergiZappiSerial: 'myenergi_zappi_serial',
+  gasMeterUnits: 'gas_meter_units',
 } as const;
 
 /** Settings that are encrypted when there is an encryption key, with how to name them in the log. */
@@ -112,6 +113,11 @@ export const createStore = (db: Db, options: StoreOptions = {}) => {
   };
   const setSetting = (key: string, value: string): void => void setSettingStmt.run(key, value);
   const deleteSetting = (key: string): void => void deleteSettingStmt.run(key);
+
+  const readGasMeterUnits = (): Record<string, GasUnit> => {
+    const json = getSetting(SETTING.gasMeterUnits);
+    return json ? (JSON.parse(json) as Record<string, GasUnit>) : {};
+  };
 
   // Insights used to come from Gemini. Its key is no longer used, so don't keep it lying around unencrypted.
   deleteSetting('gemini_api_key');
@@ -371,6 +377,24 @@ export const createStore = (db: Db, options: StoreOptions = {}) => {
         source: r.source,
         quarantined: r.quarantined === 1,
       }));
+    },
+
+    /**
+     * Records which unit each gas meter's half-hourly readings are in, by serial number, as Octopus
+     * now says. A meter Octopus no longer knows the kind of (null) is forgotten; others are kept.
+     */
+    saveGasMeterUnits(units: Record<string, GasUnit | null>): void {
+      const merged = readGasMeterUnits();
+      for (const [serial, unit] of Object.entries(units)) {
+        if (unit) merged[serial] = unit;
+        else delete merged[serial];
+      }
+      setSetting(SETTING.gasMeterUnits, JSON.stringify(merged));
+    },
+
+    /** The unit of each gas meter's half-hourly readings, by serial number, for the meters it is known for. */
+    gasMeterUnits(): Record<string, GasUnit> {
+      return readGasMeterUnits();
     },
 
     /** Whether a supply point has any half-hourly reading that starts in [from, to). */

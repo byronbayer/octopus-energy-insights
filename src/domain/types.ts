@@ -2,10 +2,19 @@ export type EnergyType = 'electricity' | 'gas';
 
 export type PresetTimeFrame = '24h' | '7d' | '30d' | '90d' | '12m';
 
-/** How readings are grouped for display. */
-export type Bucket = 'half-hour' | 'hour' | 'day' | 'week' | 'month';
+/** Lengths of time that half-hourly readings are grouped into for display. */
+export type TimeBucket = 'half-hour' | 'hour' | 'day' | 'week' | 'month';
 
-/** SMETS2 gas meters report volume (m³); SMETS1 gas meters report kWh. */
+/**
+ * How readings are grouped for display: by time, or, for a meter read by hand, one group per gap
+ * between two meter readings.
+ */
+export type Bucket = TimeBucket | 'reading';
+
+/**
+ * The unit of a gas meter's half-hourly readings: SMETS2 meters report volume (m³), SMETS1 meters
+ * kWh. Worked out from Octopus for each meter; the user's choice is for a meter Octopus doesn't say.
+ */
 export type GasUnit = 'm3' | 'kwh';
 
 /**
@@ -174,6 +183,44 @@ export interface EnergyData {
    * between them: totals are right, but not the pattern within each gap. Absent when none does.
    */
   fromMeterReads?: true;
+  /**
+   * When all of the period's usage comes from meter readings (bucket 'reading'): every meter reading
+   * Octopus holds from the start of the first gap shown to the end of the last, newest first.
+   * Absent otherwise.
+   */
+  meterReadings?: MeterReadingRow[];
+  /**
+   * Some half-hourly gas readings came from a meter Octopus doesn't say is SMETS1 or SMETS2, so they
+   * were converted with the unit the user chose. Absent when every meter's unit is known.
+   */
+  gasUnitUnknown?: true;
+}
+
+/**
+ * One meter reading, as listed under the chart. `status` says whether it was used:
+ * - used: an actual reading, with what was used since the previous reading of the same meter;
+ * - first: the first reading of its meter (such as a new meter's), so there is nothing before it;
+ * - falling: lower than the previous reading, so the gap before it is left out;
+ * - estimate: Octopus's estimate, not used;
+ * - rejected: a reading Octopus rejected, not used.
+ */
+export interface MeterReadingRow {
+  /** ISO timestamp. */
+  readAt: string;
+  /** The number on the meter, in m³. */
+  value: number;
+  /** Octopus's source, such as CUSTOMER, ESTIMATE, METER_EXCHANGE or CHANGE_OF_SUPPLY. */
+  source: string;
+  status: 'used' | 'first' | 'falling' | 'estimate' | 'rejected';
+  /** For a used reading: the gap since the previous reading and what it cost. Absent otherwise. */
+  since?: {
+    /** ISO timestamp of the previous reading. */
+    from: string;
+    m3: number;
+    kwh: number;
+    /** Pence: unit-rate cost plus standing charges over the whole gap. */
+    spend: number;
+  };
 }
 
 /** A run of half hours in which the car charged. Times are to the half hour. */
