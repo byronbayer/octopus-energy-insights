@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeTariffRates } from './pricing';
-import { buildPricedSlots, dedupeReadings, summarise, toChartData } from './slots';
+import { buildPricedSlots, dedupeReadings, summarise, toChartData, totalSpend } from './slots';
 import { agreement, rate, readings, supplyPoint } from './testData';
 import type { Bucket, PricedSlot, TariffRates } from './types';
 
@@ -221,5 +221,128 @@ describe('summarise', () => {
 
   it('copes with no data', () => {
     expect(summarise([])).toEqual({ totalKwh: 0, totalCost: 0, averageRate: 0, peakKwh: 0, halfHours: 0, baseloadKwh: 0 });
+  });
+});
+
+describe('standing charges', () => {
+  const START = '2026-12-01T00:00:00Z';
+
+  it("gives each reading a 48th of its point's daily standing charge, kept out of the cost and the unit rate", () => {
+    const point = supplyPoint({ agreements: [agreement('E-1R-VAR-C', '2026-01-01T00:00:00Z')] });
+    const tariff = makeTariffRates('E-1R-VAR-C', {
+      standard: [rate(20, '2026-01-01T00:00:00Z')],
+      standing: [rate(48, '2026-01-01T00:00:00Z')],
+    });
+
+    const { slots, missingStandingCharge } = buildPricedSlots(
+      [{ point, readings: readings(START, [1, 0]) }],
+      tariffMap(tariff),
+    );
+
+    // A half hour with no use still carries its share of the standing charge.
+    expect(slots.map(s => s.standingCharge)).toEqual([1, 1]);
+    expect(slots.map(s => s.cost)).toEqual([20, 0]);
+    expect(slots[0].unitRate).toBe(20);
+    expect(missingStandingCharge).toBe(0);
+  });
+
+  it('adds up a full day to the daily charge, and charges every supply point', () => {
+    const agreements = [agreement('E-1R-VAR-C', '2026-01-01T00:00:00Z')];
+    const tariff = makeTariffRates('E-1R-VAR-C', {
+      standard: [rate(20, '2026-01-01T00:00:00Z')],
+      standing: [rate(50.2, '2026-01-01T00:00:00Z')],
+    });
+    const day = new Array(48).fill(0.1);
+
+    const { slots } = buildPricedSlots(
+      [
+        { point: supplyPoint({ id: 'home', agreements }), readings: readings(START, day) },
+        { point: supplyPoint({ id: 'annexe', agreements }), readings: readings(START, day) },
+      ],
+      tariffMap(tariff),
+    );
+
+    expect(summarise(slots).standingCharge).toBeCloseTo(100.4, 9);
+  });
+
+  it('uses the standing charge in force at the time, and follows a change of tariff', () => {
+    const point = supplyPoint({
+      agreements: [
+        agreement('E-1R-OLD-C', '2026-01-01T00:00:00Z', '2026-12-01T01:00:00Z'),
+        agreement('E-1R-NEW-C', '2026-12-01T01:00:00Z'),
+      ],
+    });
+    const old = makeTariffRates('E-1R-OLD-C', {
+      standard: [rate(20, '2026-01-01T00:00:00Z')],
+      standing: [rate(24, '2026-01-01T00:00:00Z', '2026-12-01T00:30:00Z'), rate(48, '2026-12-01T00:30:00Z')],
+    });
+    const fresh = makeTariffRates('E-1R-NEW-C', {
+      standard: [rate(20, '2026-01-01T00:00:00Z')],
+      standing: [rate(96, '2026-01-01T00:00:00Z')],
+    });
+
+    const { slots } = buildPricedSlots([{ point, readings: readings(START, [1, 1, 1]) }], tariffMap(old, fresh));
+
+    expect(slots.map(s => s.standingCharge)).toEqual([0.5, 1, 2]);
+  });
+
+  it('counts readings that have a unit rate but no standing charge, and leaves the field out', () => {
+    const point = supplyPoint({ agreements: [agreement('E-1R-VAR-C', '2026-01-01T00:00:00Z')] });
+    const tariff = makeTariffRates('E-1R-VAR-C', {
+      standard: [rate(20, '2026-01-01T00:00:00Z')],
+      standing: [rate(48, '2026-12-01T00:30:00Z')],
+    });
+
+    const { slots, unpriced, missingStandingCharge } = buildPricedSlots(
+      [{ point, readings: readings(START, [1, 1]) }],
+      tariffMap(tariff),
+    );
+
+    expect(slots[0]).not.toHaveProperty('standingCharge');
+    expect(slots[1].standingCharge).toBe(1);
+    expect(missingStandingCharge).toBe(1);
+    expect(unpriced).toBe(0);
+  });
+
+  it("doesn't report a missing standing charge again for a reading that has no unit rate either", () => {
+    const point = supplyPoint({ agreements: [agreement('E-1R-VAR-C', '2026-01-01T00:00:00Z')] });
+    const { unpriced, missingStandingCharge } = buildPricedSlots(
+      [{ point, readings: readings(START, [1]) }],
+      tariffMap(makeTariffRates('E-1R-VAR-C', {})),
+    );
+    expect(unpriced).toBe(1);
+    expect(missingStandingCharge).toBe(0);
+  });
+
+  it('totals them apart from the unit-rate cost, so the average unit rate is unchanged', () => {
+    const summary = summarise([
+      { startAt: '', endAt: '', kwh: 1, cost: 10, unitRate: 10, standingCharge: 1 },
+      { startAt: '', endAt: '', kwh: 3, cost: 90, unitRate: 30, standingCharge: 1 },
+    ]);
+    expect(summary).toEqual({
+      totalKwh: 4,
+      totalCost: 100,
+      standingCharge: 2,
+      averageRate: 25,
+      peakKwh: 3,
+      halfHours: 2,
+      baseloadKwh: 1,
+    });
+    expect(totalSpend(summary)).toBe(102);
+    expect(totalSpend({ ...summary, standingCharge: undefined })).toBe(100);
+  });
+
+  it('puts them in the chart cost, and shows them separately', () => {
+    const [withStanding, without] = toChartData(
+      [
+        { startAt: '2026-12-01T00:00:00Z', endAt: '2026-12-01T00:30:00Z', kwh: 1, cost: 250, unitRate: 25, standingCharge: 50 },
+        { startAt: '2026-12-01T00:30:00Z', endAt: '2026-12-01T01:00:00Z', kwh: 1, cost: 250, unitRate: 25 },
+      ],
+      'half-hour',
+    );
+    expect(withStanding.cost).toBe(3);
+    expect(withStanding.standingCharge).toBe(0.5);
+    expect(without.cost).toBe(2.5);
+    expect(without).not.toHaveProperty('standingCharge');
   });
 });

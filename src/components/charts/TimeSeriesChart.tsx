@@ -73,6 +73,9 @@ const ChartTooltip: React.FC<{
             <div>
               <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Cost</p>
               <p className="font-bold text-slate-800">£{d.cost.toFixed(2)}</p>
+              {d.standingCharge ? (
+                <p className="text-[10px] text-slate-500 font-medium">incl. £{d.standingCharge.toFixed(2)} standing</p>
+              ) : null}
             </div>
             <div className="text-right">
               <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Rate</p>

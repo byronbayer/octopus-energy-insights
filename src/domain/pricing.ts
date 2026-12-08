@@ -12,12 +12,13 @@ export const normaliseRates = (rates: Rate[]): Rate[] => {
 
 export const makeTariffRates = (
   tariffCode: string,
-  rates: { standard?: Rate[]; day?: Rate[]; night?: Rate[] },
+  rates: { standard?: Rate[]; day?: Rate[]; night?: Rate[]; standing?: Rate[] },
 ): TariffRates => ({
   tariffCode,
   standard: normaliseRates(rates.standard ?? []),
   day: normaliseRates(rates.day ?? []),
   night: normaliseRates(rates.night ?? []),
+  standing: normaliseRates(rates.standing ?? []),
 });
 
 /** The rate in force at time `t` (ms). `sortedRates` must be sorted by validFrom. */
@@ -58,3 +59,7 @@ export const unitRateAt = (tariff: TariffRates, t: number): number | null => {
   const rates = isTwoRate(tariff) ? (isEconomy7Night(t) ? tariff.night : tariff.day) : tariff.standard;
   return rateAt(rates, t)?.value ?? null;
 };
+
+/** Pence per day of standing charge at time `t` (ms), or null when the tariff has none for that time. */
+export const standingChargeAt = (tariff: TariffRates, t: number): number | null =>
+  rateAt(tariff.standing, t)?.value ?? null;

@@ -6,7 +6,8 @@ import type { EnergyInsight, EnergyType, OctopusAccount, Rate, Reading, TariffRa
 /** How long a stored Claude answer is kept. */
 export const INSIGHT_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
 
-export type RateType = 'standard' | 'day' | 'night';
+/** Unit rates are pence per kWh; `standing` is a standing charge in pence per day. */
+export type RateType = 'standard' | 'day' | 'night' | 'standing';
 
 export interface Credentials {
   apiKey: string;
@@ -315,8 +316,11 @@ export const createStore = (db: Db, options: StoreOptions = {}) => {
       });
     },
 
-    /** Upserts the rates of one tariff and records how far they have been downloaded. */
-    saveRates(tariff: TariffRates, coveredUntil: number): void {
+    /**
+     * Upserts the rates of one tariff and records how far they have been downloaded, under
+     * `stateKey`: unit rates and standing charges are downloaded separately, so each has its own.
+     */
+    saveRates(tariff: TariffRates, coveredUntil: number, stateKey = `rates:${tariff.tariffCode}`): void {
       transaction(() => {
         const save = (rateType: RateType, rates: Rate[]) => {
           for (const r of rates) {
@@ -333,7 +337,8 @@ export const createStore = (db: Db, options: StoreOptions = {}) => {
         save('standard', tariff.standard);
         save('day', tariff.day);
         save('night', tariff.night);
-        setState(`rates:${tariff.tariffCode}`, coveredUntil);
+        save('standing', tariff.standing);
+        setState(stateKey, coveredUntil);
       });
     },
 

@@ -102,4 +102,25 @@ describe('StatCards', () => {
     expect(html).not.toContain('▲');
     expect(html).not.toContain('▼');
   });
+  it('includes standing charges in the spend, its change and the daily average, but not in the unit rate', () => {
+    // £28 at the unit rates plus £15.56 of standing charges over 31 days.
+    const withStanding: EnergySummary = { ...summary, standingCharge: 1556 };
+    const beforeStanding: EnergySummary = { ...before, standingCharge: 1556 };
+    const html = renderToString(
+      createElement(StatCards, {
+        summary: withStanding,
+        comparisons: { previous: { range, summary: beforeStanding, coverage: 1 }, lastYear: null },
+        compareTo: 'previous',
+        onCompareToChange: () => {},
+      }),
+    );
+    expect(html).toContain('Period Spend');
+    expect(html).not.toContain('excl. standing charge');
+    expect(html).toContain('£43.56');
+    expect(html).toContain('Includes £15.56 of standing charges');
+    // £43.56 against £45.56 is a 4% fall.
+    expect(html).toContain('▼ 4%');
+    expect(html).toContain('£1.41 a day over 31 days');
+    expect(html).toContain('25.00p');
+  });
 });

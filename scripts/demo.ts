@@ -144,8 +144,14 @@ export const seedDemo = (store: Store, end: number): void => {
 
   const rate = (value: number, from: number, to: number | null) => ({ value, validFrom: iso(from), validTo: to === null ? null : iso(to) });
   const priceChange = end - 120 * DAY;
-  store.saveRates(makeTariffRates(ELECTRICITY_TARIFF, { standard: [rate(24.5, start, priceChange), rate(25.1, priceChange, null)] }), end);
-  store.saveRates(makeTariffRates(GAS_TARIFF, { standard: [rate(6.2, start, null)] }), end);
+  store.saveRates(
+    makeTariffRates(ELECTRICITY_TARIFF, {
+      standard: [rate(24.5, start, priceChange), rate(25.1, priceChange, null)],
+      standing: [rate(51.4, start, priceChange), rate(53.2, priceChange, null)],
+    }),
+    end,
+  );
+  store.saveRates(makeTariffRates(GAS_TARIFF, { standard: [rate(6.2, start, null)], standing: [rate(31.7, start, null)] }), end);
   store.saveEvCharging(ZAPPI, start, end, car, end);
 
   const run = store.startRun(end);

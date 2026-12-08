@@ -229,15 +229,19 @@ export const fetchReadings = async (
 
 interface RestRate {
   value_inc_vat: number;
-  valid_from: string;
+  /** null on some older tariffs, for a price that has applied from the start. */
+  valid_from: string | null;
   valid_to: string | null;
   payment_method?: string | null;
 }
 
+/** Stands in for a rate's missing start date: it has applied since before any reading. */
+export const RATE_START_OF_TIME = '1970-01-01T00:00:00.000Z';
+
 const fetchRates = async (
   tariffCode: string,
   type: EnergyType,
-  rateType: 'standard-unit-rates' | 'day-unit-rates' | 'night-unit-rates',
+  rateType: 'standard-unit-rates' | 'day-unit-rates' | 'night-unit-rates' | 'standing-charges',
   from: string,
   to: string,
   signal?: AbortSignal,
@@ -248,7 +252,7 @@ const fetchRates = async (
   const raw = await getAllPages<RestRate>(url, { signal });
   return raw.map(r => ({
     value: r.value_inc_vat,
-    validFrom: r.valid_from,
+    validFrom: r.valid_from ?? RATE_START_OF_TIME,
     validTo: r.valid_to,
     paymentMethod: r.payment_method,
   }));
@@ -273,3 +277,13 @@ export const fetchTariffRates = async (
     standard: await fetchRates(tariffCode, type, 'standard-unit-rates', from, to, signal),
   });
 };
+
+/** Standing charges (pence per day) for a tariff between two ISO timestamps. */
+export const fetchStandingCharges = async (
+  tariffCode: string,
+  type: EnergyType,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<TariffRates> =>
+  makeTariffRates(tariffCode, { standing: await fetchRates(tariffCode, type, 'standing-charges', from, to, signal) });

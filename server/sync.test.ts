@@ -82,6 +82,9 @@ const octopus = (world: World) => (url: URL) => {
   if (url.pathname.includes('-unit-rates/')) {
     return json({ next: null, results: [{ value_inc_vat: 20, valid_from: '2026-01-01T00:00:00Z', valid_to: null }] });
   }
+  if (url.pathname.endsWith('/standing-charges/')) {
+    return json({ next: null, results: [{ value_inc_vat: 50, valid_from: '2026-01-01T00:00:00Z', valid_to: null }] });
+  }
   throw new Error(`Unexpected request: ${url}`);
 };
 
@@ -158,7 +161,22 @@ describe('runSync', () => {
       expect(varCalls[0].url.searchParams.get('period_from')).toBe('2026-01-01T00:00:00.000Z');
       expect(varCalls[3].url.searchParams.get('period_to')).toBe(iso(NOW + RATES_LOOKAHEAD_MS));
       expect(store.getState('rates:E-1R-VAR-22-11-01-C')).toBe(NOW);
-      expect(store.ratesOverlapping('G-1R-VAR-22-11-01-C', NOW, NOW + 1)).toHaveLength(1);
+      expect(store.ratesOverlapping('G-1R-VAR-22-11-01-C', NOW, NOW + 1).map(r => r.rateType)).toEqual(['standard', 'standing']);
+
+      // Standing charges over the same span, for import tariffs only: export tariffs have none.
+      const standingCalls = calls.filter(c => c.url.pathname.endsWith('/standing-charges/'));
+      expect(new Set(standingCalls.map(c => c.url.pathname.split('/')[5]))).toEqual(
+        new Set(['E-1R-VAR-22-11-01-C', 'G-1R-VAR-22-11-01-C']),
+      );
+      const varStanding = standingCalls.filter(c => c.url.pathname.includes('/E-1R-VAR-22-11-01-C/'));
+      expect(varStanding).toHaveLength(4);
+      expect(varStanding[0].url.pathname).toBe('/v1/products/VAR-22-11-01/electricity-tariffs/E-1R-VAR-22-11-01-C/standing-charges/');
+      expect(varStanding[0].url.searchParams.get('period_from')).toBe('2026-01-01T00:00:00.000Z');
+      expect(varStanding[3].url.searchParams.get('period_to')).toBe(iso(NOW + RATES_LOOKAHEAD_MS));
+      expect(store.getState('standing:E-1R-VAR-22-11-01-C')).toBe(NOW);
+      expect(store.getState('standing:E-1R-OUTGOING-VAR-24-10-26-C')).toBeNull();
+      const standing = store.ratesOverlapping('E-1R-VAR-22-11-01-C', NOW, NOW + 1).find(r => r.rateType === 'standing');
+      expect(standing?.value).toBe(50);
 
       // The account is stored for the dashboard.
       expect(store.getAccount()?.properties[0].supplyPoints.map(p => p.id)).toEqual(['IMPORT', 'EXPORT', 'GAS1']);
@@ -198,12 +216,15 @@ describe('runSync', () => {
       expect(store.readingsBetween('IMPORT', NOW - HALF_HOUR, NOW)[0].value).toBe(1);
       expect(store.getState('readings:IMPORT:21L123')).toBe(later);
 
-      // Rates are fetched from the time of the last run, as later ones may not have been published then.
+      // Rates and standing charges are fetched from the time of the last run, as later ones may not
+      // have been published then.
       const varCalls = calls.filter(c => c.url.pathname.includes('/E-1R-VAR-22-11-01-C/'));
-      expect(varCalls).toHaveLength(1);
-      expect(varCalls[0].url.searchParams.get('period_from')).toBe(iso(NOW));
-      expect(varCalls[0].url.searchParams.get('period_to')).toBe(iso(later + RATES_LOOKAHEAD_MS));
-      expect(store.ratesOverlapping('E-1R-VAR-22-11-01-C', later, later + 1)).toHaveLength(1);
+      expect(varCalls.map(c => c.url.pathname.split('/')[6])).toEqual(['standard-unit-rates', 'standing-charges']);
+      for (const call of varCalls) {
+        expect(call.url.searchParams.get('period_from')).toBe(iso(NOW));
+        expect(call.url.searchParams.get('period_to')).toBe(iso(later + RATES_LOOKAHEAD_MS));
+      }
+      expect(store.ratesOverlapping('E-1R-VAR-22-11-01-C', later, later + 1)).toHaveLength(2);
       expect(store.allRuns().map(r => r.ok)).toEqual([true, true]);
     });
 
@@ -295,6 +316,43 @@ describe('runSync', () => {
     expect(store.getState('rates:G-1R-VAR-22-11-01-C')).not.toBeNull();
     expect(store.getState('rates:E-1R-OUTGOING-VAR-24-10-26-C')).toBeNull();
     expect(store.getState('readings:GAS1:G1')).toBe(NOW);
+  });
+
+  it('keeps the unit rates when standing charges fail to download, and asks for them again next time', async () => {
+    const world = newWorld();
+    world.override = url =>
+      url.pathname.endsWith('/G-1R-VAR-22-11-01-C/standing-charges/') ? json({ detail: 'Server error' }, 500) : undefined;
+    stubFetch(octopus(world));
+    const store = configured();
+
+    const outcome = await runSync(store, clock(NOW));
+
+    expect(outcome).toMatchObject({ started: true, ok: true });
+    expect(outcome.started && outcome.message).toContain("Couldn't download standing charges for tariff G-1R-VAR-22-11-01-C");
+    expect(store.getState('rates:G-1R-VAR-22-11-01-C')).toBe(NOW);
+    expect(store.getState('standing:G-1R-VAR-22-11-01-C')).toBeNull();
+    expect(store.getState('standing:E-1R-VAR-22-11-01-C')).toBe(NOW);
+  });
+
+  it('downloads standing charges from the first agreement for tariffs whose unit rates are already stored', async () => {
+    // As after upgrading from a version that only downloaded unit rates.
+    const world = newWorld();
+    const calls = stubFetch(octopus(world));
+    const store = configured();
+    store.setState('rates:E-1R-VAR-22-11-01-C', NOW);
+    store.setState('rates:G-1R-VAR-22-11-01-C', NOW);
+    store.setState('rates:E-1R-OUTGOING-VAR-24-10-26-C', NOW);
+
+    await runSync(store, clock(NOW));
+
+    const varCalls = calls.filter(c => c.url.pathname.includes('/E-1R-VAR-22-11-01-C/'));
+    const unitRates = varCalls.filter(c => c.url.pathname.endsWith('/standard-unit-rates/'));
+    const standing = varCalls.filter(c => c.url.pathname.endsWith('/standing-charges/'));
+    // Unit rates carry on from where they were; standing charges start from the beginning.
+    expect(unitRates.map(c => c.url.searchParams.get('period_from'))).toEqual([iso(NOW)]);
+    expect(standing[0].url.searchParams.get('period_from')).toBe('2026-01-01T00:00:00.000Z');
+    expect(standing).toHaveLength(4);
+    expect(store.getState('standing:G-1R-VAR-22-11-01-C')).toBe(NOW);
   });
 
   it('skips a meter whose supply point has no agreements, with a warning', async () => {

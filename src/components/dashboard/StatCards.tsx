@@ -1,4 +1,5 @@
 import React from 'react';
+import { totalSpend } from '../../domain/slots';
 import { MIN_COMPARISON_COVERAGE, type EnergyData, type EnergySummary, type EnergyType } from '../../domain/types';
 import { describeChange, describeRateChange, formatGbp, shortRange, type Change } from '../../ui/format';
 import { Icons } from '../../ui/icons';
@@ -25,16 +26,20 @@ const StatCard: React.FC<{
   label: string;
   value: string;
   change?: Change | null;
-  /** A short line of extra detail under the value. */
-  note?: string | null;
-}> = ({ icon, iconClass, label, value, change, note }) => (
+  /** Short lines of extra detail under the value. Empty ones are left out. */
+  notes?: Array<string | null>;
+}> = ({ icon, iconClass, label, value, change, notes = [] }) => (
   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center space-x-4 transition-transform hover:scale-[1.02]">
     <div className={`p-3 rounded-xl ${iconClass}`}>{icon}</div>
     <div>
       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{label}</p>
       <h3 className="text-2xl font-bold text-slate-800">{value}</h3>
       {change && <p className={`text-xs font-bold mt-0.5 ${DELTA_COLORS[change.direction]}`}>{change.text}</p>}
-      {note && <p className="text-xs font-medium text-slate-500 mt-0.5">{note}</p>}
+      {notes.filter(Boolean).map(note => (
+        <p key={note} className="text-xs font-medium text-slate-500 mt-0.5">
+          {note}
+        </p>
+      ))}
     </div>
   </div>
 );
@@ -101,15 +106,18 @@ const StatCards: React.FC<StatCardsProps> = ({
           label="Total Usage"
           value={`${summary.totalKwh.toFixed(2)} kWh`}
           change={before && describeChange(summary.totalKwh, before.totalKwh)}
-          note={summary.evKwh ? `Car charging: ${kwhText(summary.evKwh)}` : null}
+          notes={[summary.evKwh ? `Car charging: ${kwhText(summary.evKwh)}` : null]}
         />
         <StatCard
           icon={<span className="font-bold text-xl leading-6 w-6 inline-block text-center">£</span>}
           iconClass="bg-green-100 text-green-600"
-          label="Period Spend (excl. standing charge)"
-          value={formatGbp(summary.totalCost)}
-          change={before && describeChange(summary.totalCost, before.totalCost)}
-          note={summary.includedKwh ? `Excludes ${kwhText(summary.includedKwh)} covered by Drive Pack` : null}
+          label="Period Spend"
+          value={formatGbp(totalSpend(summary))}
+          change={before && describeChange(totalSpend(summary), totalSpend(before))}
+          notes={[
+            summary.standingCharge ? `Includes ${formatGbp(summary.standingCharge)} of standing charges` : null,
+            summary.includedKwh ? `Excludes ${kwhText(summary.includedKwh)} covered by Drive Pack` : null,
+          ]}
         />
         <StatCard
           icon={<Icons.TrendingUp className="w-6 h-6" />}
@@ -133,7 +141,7 @@ const StatCards: React.FC<StatCardsProps> = ({
             label="House Usage (excl. car)"
             value={kwhText(houseKwh(summary))}
             change={before && describeChange(houseKwh(summary), houseKwh(before))}
-            note="Total usage less the car's charging"
+            notes={["Total usage less the car's charging"]}
           />
         )}
         {hasCar && (
@@ -142,11 +150,11 @@ const StatCards: React.FC<StatCardsProps> = ({
             iconClass="bg-amber-100 text-amber-600"
             label="Car Charging Value"
             value={summary.evValue === undefined ? '—' : formatGbp(summary.evValue)}
-            note={
+            notes={[
               summary.includedKwh
                 ? `${kwhText(summary.evKwh ?? 0)} at the unit rate, covered by Drive Pack (before its fee)`
-                : `${kwhText(summary.evKwh ?? 0)} at the unit rate, included in the spend`
-            }
+                : `${kwhText(summary.evKwh ?? 0)} at the unit rate, included in the spend`,
+            ]}
           />
         )}
         {summary.halfHours > 0 && (
@@ -156,7 +164,7 @@ const StatCards: React.FC<StatCardsProps> = ({
             label="Daily Average"
             value={`${perDay(summary, summary.totalKwh).toFixed(1)} kWh`}
             change={before && before.halfHours > 0 ? describeChange(perDay(summary, summary.totalKwh), perDay(before, before.totalKwh)) : null}
-            note={`${formatGbp(perDay(summary, summary.totalCost))} a day over ${days(summary).toLocaleString('en-GB', { maximumFractionDigits: 1 })} days`}
+            notes={[`${formatGbp(perDay(summary, totalSpend(summary)))} a day over ${days(summary).toLocaleString('en-GB', { maximumFractionDigits: 1 })} days`]}
           />
         )}
         {energyType === 'electricity' && summary.halfHours > 0 && (
@@ -166,7 +174,7 @@ const StatCards: React.FC<StatCardsProps> = ({
             label="Always-on"
             value={`${baseloadPerDay(summary).toFixed(1)} kWh/day`}
             change={before && before.halfHours > 0 ? describeChange(baseloadPerDay(summary), baseloadPerDay(before)) : null}
-            note={`${(summary.baseloadKwh * 2 * 1000).toFixed(0)} W all the time, about ${formatGbp(baseloadYearCost)} a year`}
+            notes={[`${(summary.baseloadKwh * 2 * 1000).toFixed(0)} W all the time, about ${formatGbp(baseloadYearCost)} a year`]}
           />
         )}
       </div>
