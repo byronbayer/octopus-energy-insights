@@ -315,6 +315,7 @@ server/
 scripts/
   docker-build.ps1  Checks, then builds the Docker image (see above)
   probe-*.ts        One-off checks against your accounts
+  appDb.ts          Opens your real database read-only, for the probe scripts
   demo.ts           The app on made-up data; screenshots.ts takes the README screenshots from it
   vitest.mjs        Starts Vitest from the real-cased path, for Windows terminals
 public/             Site icons, copied into the build as they are
@@ -327,6 +328,44 @@ src/
   components/   React components; dashboard/ holds the dashboard sections
   ui/           Icons, colours and formatting helpers
 ```
+
+### How the code works
+
+Read this before changing how data is downloaded, stored or priced. [How the numbers are worked out](#how-the-numbers-are-worked-out) is the specification for the figures, so when a calculation changes, change that section too.
+
+**Syncing.** `runSync` in `server/sync.ts` runs when the server starts, then every `SYNC_INTERVAL_HOURS`, and when you press Sync. Only one runs at a time. It reads the account, then meter readings, then prices, then car charging. If one step fails, the error is saved as a warning on that run, with any API key removed, and the other steps carry on.
+
+Each download records how far it has got in the `sync_state` table, and the next sync starts from there:
+
+| Key | What it downloads |
+| --- | --- |
+| `readings:{supply point}:{meter serial}` | Half-hourly readings, from the start of the first agreement, 90 days per request |
+| `rates:{tariff code}` | Unit rates: standard, or day and night for `E-2R-` (Economy 7) tariffs |
+| `standing:{tariff code}` | Standing charges. Export tariffs don't have them, so they are skipped |
+| `ev:{zappi serial}` | Car charging, one day per request, going back at most 400 days |
+
+- A key shows how far a download has looked, not that it found anything. When a meter has been replaced, or never sent readings, its key is moved up to the newest reading of the meter now in use, so the old meter isn't searched from the beginning on every sync.
+- For a tariff still in force, prices are requested up to 48 hours ahead, because Agile prices are published a day in advance. The key only moves up to the present, so later changes to those prices are still downloaded.
+- A new kind of download needs a new key. Existing installs then download its whole history on their next sync. If a new download reused an old key, those installs would skip the history, because the key says that range is done.
+- Octopus's API is at `api.oegb-kraken.energy`. The old `api.octopus.energy` address answers some requests with HTTP 410. Product and price endpoints (`/products/...`) are public and need no API key, which makes them a quick way to check what Octopus returns for a tariff.
+
+**The database.** The server uses SQLite through Node's built-in `node:sqlite`, in `DATA_DIR/octopus-insights.db`, and all its SQL is in `server/store.ts`. Times are stored as milliseconds since 1 January 1970 (UTC). Readings are stored in the meter's own units, so gas in m³ is converted to kWh only when the dashboard is built, and the setting can change without a new download. Prices are stored in pence including VAT: p/kWh for unit rates and p/day for standing charges. The schema is the `MIGRATIONS` list in `server/db.ts`, applied in order and counted with `PRAGMA user_version`. To change the schema, add a new entry at the end. Never edit an entry that has been released, because installs that have already run it won't run it again.
+
+**Pricing in the code.** `buildPricedSlots` in `src/domain/slots.ts` prices each reading with its own supply point's tariff, then adds supply points together for each half hour.
+
+- `cost` is the unit-rate cost only, in pence. `standingCharge` is kept separately, and the spend is `totalSpend()`, the two added together. The average unit rate is `cost` divided by the kWh charged, so it never includes standing charges. `ChartData.cost` is in pounds and is the full spend, standing charges included.
+- Optional fields such as `evKwh`, `includedKwh` and `standingCharge` are left out when they would be 0, rather than set to 0. The tests compare whole objects, so a stray `standingCharge: 0` makes them fail.
+- Old Octopus tariffs list some prices with no start date. These are stored as starting in 1970.
+
+**AI insights.** Each answer is stored under a SHA-256 of the model, the system prompt and the question (`server/claude.ts`). Any change to the prompt wording, even one word, turns every period into a new question, so the next time each period is viewed is a new, paid call to Claude.
+
+**Tests.**
+
+- Domain tests build their data with `src/domain/testData.ts`.
+- Server tests use `server/testHelpers.ts`. `newStore()` gives an in-memory database, `stubFetch` replaces `fetch` and records every request, and `storeFlatRate(store, tariff, pencePerKwh, pencePerDay = 0)` adds a flat price. A standing charge of 0 adds none, so tests that aren't about standing charges see no extra field or warning.
+- `server/sync.test.ts` has a fake Octopus API. When a change makes the sync call a new Octopus address, the tests fail with "Unexpected request" until the fake answers it.
+- Component tests render to a string with `react-dom/server` and check the text.
+- Tests and date labels assume UK time. CI runs the type check, tests and build with `TZ=Europe/London`, and pull requests can only merge once that passes.
 
 ## Security notes
 
