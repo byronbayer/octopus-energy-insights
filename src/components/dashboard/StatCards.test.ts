@@ -124,3 +124,13 @@ describe('StatCards', () => {
     expect(html).toContain('25.00p');
   });
 });
+
+describe('StatCards with usage from meter readings', () => {
+  it('leaves out Peak Half Hour, which spread usage would make up', () => {
+    const props = { summary, comparisons: { previous: null, lastYear: null }, compareTo: 'previous' as const, onCompareToChange: () => {} };
+    expect(renderToString(createElement(StatCards, props))).toContain('Peak Half Hour');
+    const html = renderToString(createElement(StatCards, { ...props, energyType: 'gas', fromMeterReads: true }));
+    expect(html).not.toContain('Peak Half Hour');
+    expect(html).toContain('Daily Average');
+  });
+});

@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readings, supplyPoint } from '../src/domain/testData';
-import { clearOctopusSession, fetchAccount, fetchReadings, fetchStandingCharges, fetchTariffRates, RATE_START_OF_TIME } from './octopus';
+import {
+  clearOctopusSession,
+  fetchAccount,
+  fetchGasMeterReads,
+  fetchReadings,
+  fetchStandingCharges,
+  fetchTariffRates,
+  HUNDRED_CUBIC_FEET_IN_M3,
+  RATE_START_OF_TIME,
+} from './octopus';
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -418,5 +427,48 @@ describe('rates with no start date', () => {
 
     expect(standing.standing).toEqual([{ value: 19.1, validFrom: RATE_START_OF_TIME, validTo: null, paymentMethod: null }]);
     expect(unit.standard[0].validFrom).toBe(RATE_START_OF_TIME);
+  });
+});
+
+describe('fetchGasMeterReads', () => {
+  const node = (readAt: string | null, value: string | null, source = 'CUSTOMER', isQuarantined = false) => ({
+    node: { readAt, source, registers: value === null ? [] : [{ value, isQuarantined }] },
+  });
+  const inPoint = (point: unknown) => json({ data: { account: { properties: [{ gasMeterPoints: [point] }] } } });
+
+  it('reads every meter, converts imperial meters to m³, and skips readings with no time or value', async () => {
+    const calls = stubFetch((_url, init) => {
+      const { query, variables } = JSON.parse(String(init.body)) as { query: string; variables: Record<string, unknown> };
+      if (query.includes('obtainKrakenToken')) return json({ data: { obtainKrakenToken: { token: 'jwt' } } });
+      if (query.includes('query GasMeters')) {
+        return inPoint({
+          mprn: 'MPRN1',
+          meters: [
+            { id: '1', serialNumber: 'OLD', imperial: true },
+            { id: '2', serialNumber: 'NEW', imperial: false },
+          ],
+        });
+      }
+      const edges =
+        variables.meter === 1
+          ? [node('2025-05-06T23:00:00+00:00', '100.00000', 'METER_EXCHANGE')]
+          : [node('2026-12-02T00:00:00+00:00', '12.50000'), node(null, '1'), node('2026-11-01T00:00:00Z', null)];
+      return inPoint({ meters: [{ readings: { pageInfo: { hasNextPage: false, endCursor: null }, edges } }] });
+    });
+
+    const result = await fetchGasMeterReads('sk_key', 'A-1');
+
+    expect(result).toEqual([
+      {
+        pointId: 'MPRN1',
+        reads: [
+          { meterSerial: 'OLD', readAt: '2025-05-06T23:00:00.000Z', value: 100 * HUNDRED_CUBIC_FEET_IN_M3, source: 'METER_EXCHANGE', quarantined: false },
+          { meterSerial: 'NEW', readAt: '2026-12-02T00:00:00.000Z', value: 12.5, source: 'CUSTOMER', quarantined: false },
+        ],
+      },
+    ]);
+    // A token, the meter list, then one page per meter, all with the token after the first.
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(1).every(c => header(c, 'Authorization') === 'jwt')).toBe(true);
   });
 });

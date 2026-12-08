@@ -153,6 +153,16 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               </Notice>
             )}
 
+            {energy?.fromMeterReads && (
+              <Notice tone="info" title="Worked out from meter readings">
+                <p>
+                  Your gas meter doesn't send half-hourly readings, so this uses the meter readings Octopus holds,
+                  such as the ones you send in. The usage between two readings is shared evenly over the days
+                  between them: totals over whole months are accurate, but not the pattern within each gap.
+                </p>
+              </Notice>
+            )}
+
             {energy && energy.warnings.length > 0 && (
               <Notice tone="warning" title="Some data is missing">
                 {energy.warnings.map(w => (

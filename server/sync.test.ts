@@ -45,24 +45,70 @@ interface World {
   dataEnd: number;
   value: number;
   account: unknown;
+  /** Register readings of gas meter G1 (GraphQL meter id 7), newest first as Octopus lists them. */
+  gasReads: GasReadNode[];
   /** Return a response to override the default for a request. */
-  override?: (url: URL) => Promise<Response> | undefined;
+  override?: (url: URL, init: RequestInit) => Promise<Response> | undefined;
 }
+
+interface GasReadNode {
+  readAt: string;
+  source: string;
+  registers: Array<{ value: string; isQuarantined: boolean }>;
+}
+
+const gasRead = (readAt: string, value: number, source = 'CUSTOMER', isQuarantined = false): GasReadNode => ({
+  readAt,
+  source,
+  registers: [{ value: value.toFixed(5), isQuarantined }],
+});
 
 const newWorld = (overrides: Partial<World> = {}): World => ({
   dataEnd: NOW,
   value: 1,
   account: restAccount(),
+  gasReads: [],
   ...overrides,
 });
 
 const DATA_START = Date.parse('2026-01-01T00:00:00Z');
+/** Octopus's GraphQL pages hold at most this many readings in these tests' requests. */
+const GAS_PAGE = 100;
 
-const octopus = (world: World) => (url: URL) => {
-  const overridden = world.override?.(url);
+/** The GraphQL requests a sync makes: a token, the gas meters, and each meter's readings a page at a time. */
+const octopusGraphql = (world: World, init: RequestInit) => {
+  const { query, variables } = JSON.parse(String(init.body)) as { query: string; variables: Record<string, unknown> };
+  if (query.includes('obtainKrakenToken')) return json({ data: { obtainKrakenToken: { token: 'jwt' } } });
+  const gasPoint = (meters: unknown) => ({ data: { account: { properties: [{ gasMeterPoints: [meters] }] } } });
+  if (query.includes('query GasMeters')) {
+    return json(gasPoint({ mprn: 'GAS1', meters: [{ id: '7', serialNumber: 'G1', imperial: false }] }));
+  }
+  if (query.includes('query GasMeterReads') && variables.meter === 7) {
+    const start = variables.after === null ? 0 : Number(variables.after);
+    const page = world.gasReads.slice(start, start + Math.min(Number(variables.first), GAS_PAGE));
+    const end = start + page.length;
+    return json(
+      gasPoint({
+        meters: [
+          {
+            readings: {
+              pageInfo: { hasNextPage: end < world.gasReads.length, endCursor: String(end) },
+              edges: page.map(node => ({ node })),
+            },
+          },
+        ],
+      }),
+    );
+  }
+  throw new Error(`Unexpected GraphQL request: ${query}`);
+};
+
+const octopus = (world: World) => (url: URL, init: RequestInit) => {
+  const overridden = world.override?.(url, init);
   if (overridden) return overridden;
 
   if (url.pathname === '/v1/accounts/A-TEST/') return json(world.account);
+  if (url.pathname === '/v1/graphql/') return octopusGraphql(world, init);
 
   if (url.pathname.includes('/consumption/')) {
     const from = Date.parse(url.searchParams.get('period_from')!);
@@ -239,11 +285,11 @@ describe('runSync', () => {
       });
       const world = newWorld({ account });
       const exportEnd = NOW - 24 * 60 * 60 * 1000;
-      world.override = url => {
+      world.override = (url, init) => {
         if (!url.pathname.includes('/consumption/')) return undefined;
         if (url.pathname.includes('/OLD1/') || url.pathname.includes('/G2/')) return json({ next: null, results: [] });
         // The export meter's readings arrive a day later than the others.
-        if (url.pathname.includes('/EXP1/')) return octopus({ ...world, dataEnd: exportEnd, override: undefined })(url);
+        if (url.pathname.includes('/EXP1/')) return octopus({ ...world, dataEnd: exportEnd, override: undefined })(url, init);
         return undefined;
       };
       const calls = stubFetch(octopus(world));
@@ -355,6 +401,76 @@ describe('runSync', () => {
     expect(store.getState('standing:G-1R-VAR-22-11-01-C')).toBe(NOW);
   });
 
+  describe('gas meter readings', () => {
+    it('downloads every reading of every gas meter, a page at a time, in m³', async () => {
+      // 150 monthly readings, so two pages; Octopus lists them newest first.
+      const gasReads = Array.from({ length: 150 }, (_, i) =>
+        gasRead(new Date(Date.UTC(2014, i, 1)).toISOString(), 1000 + i * 10),
+      ).reverse();
+      const calls = stubFetch(octopus(newWorld({ gasReads })));
+      const store = configured();
+
+      expect(await runSync(store, clock(NOW))).toEqual({ started: true, ok: true, message: null });
+
+      const reads = store.meterReads('GAS1');
+      expect(reads).toHaveLength(150);
+      expect(reads[0]).toEqual({
+        meterSerial: 'G1',
+        readAt: '2014-01-01T00:00:00.000Z',
+        value: 1000,
+        source: 'CUSTOMER',
+        quarantined: false,
+      });
+      const pages = calls.filter(c => String(c.init.body).includes('query GasMeterReads'));
+      expect(pages).toHaveLength(2);
+    });
+
+    it('keeps estimates and rejected readings, marked, and replaces the list on the next sync', async () => {
+      const world = newWorld({
+        gasReads: [
+          gasRead('2026-11-01T00:00:00Z', 1500, 'ESTIMATE', true),
+          gasRead('2026-10-01T00:00:00Z', 1200, 'ESTIMATE'),
+          gasRead('2026-09-01T00:00:00Z', 1000),
+        ],
+      });
+      stubFetch(octopus(world));
+      const store = configured();
+
+      await runSync(store, clock(NOW));
+      expect(store.meterReads('GAS1').map(r => [r.source, r.quarantined])).toEqual([
+        ['CUSTOMER', false],
+        ['ESTIMATE', false],
+        ['ESTIMATE', true],
+      ]);
+
+      // Octopus dropped the rejected estimate and has a new reading.
+      world.gasReads = [gasRead('2026-12-01T00:00:00Z', 1600), ...world.gasReads.slice(1)];
+      await runSync(store, clock(NOW));
+      expect(store.meterReads('GAS1').map(r => r.value)).toEqual([1000, 1200, 1600]);
+    });
+
+    it('records a warning and keeps the stored readings when the download fails', async () => {
+      const world = newWorld({ gasReads: [gasRead('2026-09-01T00:00:00Z', 1000)] });
+      stubFetch(octopus(world));
+      const store = configured();
+      await runSync(store, clock(NOW));
+
+      world.override = (url, init) =>
+        url.pathname === '/v1/graphql/' && String(init.body).includes('query GasMeterReads')
+          ? json({ errors: [{ message: 'Something went wrong.' }] })
+          : undefined;
+      const outcome = await runSync(store, clock(NOW));
+
+      expect(outcome).toEqual({
+        started: true,
+        ok: true,
+        message: "Couldn't download gas meter readings: Something went wrong.",
+      });
+      expect(store.meterReads('GAS1')).toHaveLength(1);
+      expect(store.getState('readings:GAS1:G1')).toBe(NOW);
+    });
+  });
+
   it('skips a meter whose supply point has no agreements, with a warning', async () => {
     const world = newWorld({ account: restAccount({ importAgreements: [] }) });
     const calls = stubFetch(octopus(world));
@@ -385,7 +501,7 @@ describe('runSync', () => {
 
     /** Octopus as above, plus a myenergi hub with one zappi that charges 1 kWh at 01:00 UTC every day. */
     const withMyEnergi = (world: World, fail = false) => (url: URL, init: RequestInit) => {
-      if (!url.host.endsWith('myenergi.net')) return octopus(world)(url);
+      if (!url.host.endsWith('myenergi.net')) return octopus(world)(url, init);
       const auth = (init.headers as Record<string, string> | undefined)?.Authorization;
       if (!auth) {
         return Promise.resolve(

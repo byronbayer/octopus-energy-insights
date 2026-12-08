@@ -35,6 +35,8 @@ export interface InsightRequest {
   energyType: EnergyType;
   /** Human-readable period, e.g. "latest 7 days (24 Nov to 30 Nov)". */
   periodLabel: string;
+  /** Some usage was shared evenly between meter readings weeks apart (see EnergyData.fromMeterReads). */
+  fromMeterReads?: boolean;
 }
 
 /** Half-hourly detail for up to a day of data, daily totals for anything longer, to keep the prompt small. */
@@ -72,8 +74,14 @@ export const insightCacheKey = (prompt: string): string =>
   createHash('sha256').update(`${CLAUDE_MODEL}\n${SYSTEM_PROMPT}\n${prompt}`).digest('hex');
 
 /** The question sent to Claude for these readings. */
-export const buildInsightPrompt = ({ slots, energyType, periodLabel }: InsightRequest): string => {
+export const buildInsightPrompt = ({ slots, energyType, periodLabel, fromMeterReads }: InsightRequest): string => {
   const summary = summarise(slots);
+
+  // Spread usage has no real peak, and its daily figures are flat between readings. Other prompts
+  // are left exactly as they were, so their stored answers still match.
+  const shapeLine = fromMeterReads
+    ? `- The meter doesn't send half-hourly readings. Usage comes from meter readings taken a few weeks apart, shared evenly over the days between them, so the totals are accurate but day-to-day changes within each gap are not known. Don't draw conclusions from the daily pattern or from time of day.`
+    : `- Highest 30-min usage: ${summary.peakKwh.toFixed(2)} kWh`;
 
   let evLine = '';
   if (summary.evKwh) {
@@ -94,7 +102,7 @@ export const buildInsightPrompt = ({ slots, energyType, periodLabel }: InsightRe
         : `- Total Spend (unit rates only, no standing charge): £${(summary.totalCost / 100).toFixed(2)}`
     }
     - Average Unit Rate: ${summary.averageRate.toFixed(2)} p/kWh
-    - Highest 30-min usage: ${summary.peakKwh.toFixed(2)} kWh${evLine}
+    ${shapeLine}${evLine}
 
     Data Points:
     ${describeSlots(slots)}

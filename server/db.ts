@@ -63,6 +63,20 @@ const MIGRATIONS: string[] = [
     json TEXT NOT NULL
   );
   `,
+  `
+  -- Gas meter register readings (the number on the display, in m³), as Octopus holds them: submitted
+  -- by the customer, estimated, or taken at a meter exchange. Used where a meter sends no half-hourly
+  -- readings. Times are ms; quarantined is 1 when Octopus rejected the reading.
+  CREATE TABLE meter_reads (
+    point_id TEXT NOT NULL,
+    meter_serial TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    value REAL NOT NULL,
+    source TEXT NOT NULL,
+    quarantined INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX meter_reads_by_point ON meter_reads (point_id, read_at);
+  `,
 ];
 
 const migrate = (db: Db): void => {

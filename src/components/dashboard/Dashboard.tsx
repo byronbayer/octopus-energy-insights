@@ -89,6 +89,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         compareTo={compareTo}
         onCompareToChange={onCompareToChange}
         energyType={energyType}
+        fromMeterReads={Boolean(data.fromMeterReads)}
       />
 
       {hasData ? (

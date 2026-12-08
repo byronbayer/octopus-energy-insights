@@ -57,6 +57,11 @@ interface StatCardsProps {
   compareTo: CompareTo;
   onCompareToChange: (compareTo: CompareTo) => void;
   energyType?: EnergyType;
+  /**
+   * The usage was shared evenly between meter readings weeks apart, so there is no real busiest half
+   * hour to show.
+   */
+  fromMeterReads?: boolean;
 }
 
 const StatCards: React.FC<StatCardsProps> = ({
@@ -65,6 +70,7 @@ const StatCards: React.FC<StatCardsProps> = ({
   compareTo,
   onCompareToChange,
   energyType = 'electricity',
+  fromMeterReads = false,
 }) => {
   const comparison = comparisons[compareTo];
   const complete = comparison !== null && comparison.coverage >= MIN_COMPARISON_COVERAGE;
@@ -119,13 +125,15 @@ const StatCards: React.FC<StatCardsProps> = ({
             summary.includedKwh ? `Excludes ${kwhText(summary.includedKwh)} covered by Drive Pack` : null,
           ]}
         />
-        <StatCard
-          icon={<Icons.TrendingUp className="w-6 h-6" />}
-          iconClass="bg-blue-100 text-blue-600"
-          label="Peak Half Hour"
-          value={`${summary.peakKwh.toFixed(2)} kWh`}
-          change={before && describeChange(summary.peakKwh, before.peakKwh)}
-        />
+        {!fromMeterReads && (
+          <StatCard
+            icon={<Icons.TrendingUp className="w-6 h-6" />}
+            iconClass="bg-blue-100 text-blue-600"
+            label="Peak Half Hour"
+            value={`${summary.peakKwh.toFixed(2)} kWh`}
+            change={before && describeChange(summary.peakKwh, before.peakKwh)}
+          />
+        )}
         <StatCard
           icon={<span className="font-bold text-[10px] uppercase leading-none block w-6 text-center">p/kWh</span>}
           iconClass="bg-slate-100 text-slate-600"

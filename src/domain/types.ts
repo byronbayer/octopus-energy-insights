@@ -169,6 +169,11 @@ export interface EnergyData {
   /** Car charging sessions in the window, oldest first. Empty when there was none. */
   charging: ChargingSession[];
   warnings: string[];
+  /**
+   * Some of the usage comes from gas meter readings taken weeks apart, shared evenly over the days
+   * between them: totals are right, but not the pattern within each gap. Absent when none does.
+   */
+  fromMeterReads?: true;
 }
 
 /** A run of half hours in which the car charged. Times are to the half hour. */

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Db } from './db';
 import { decryptSecret, deriveKey, encryptSecret, isEncrypted, newSalt, SALT_SETTING } from './secrets';
+import type { MeterRead } from '../src/domain/meterReads';
 import type { EnergyInsight, EnergyType, OctopusAccount, Rate, Reading, TariffRates } from '../src/domain/types';
 
 /** How long a stored Claude answer is kept. */
@@ -340,6 +341,44 @@ export const createStore = (db: Db, options: StoreOptions = {}) => {
         save('standing', tariff.standing);
         setState(stateKey, coveredUntil);
       });
+    },
+
+    /**
+     * Replaces every stored meter reading of one supply point. Octopus can correct or reject a reading
+     * after the fact, so the whole list is downloaded each time and stored as it now stands.
+     */
+    replaceMeterReads(pointId: string, reads: MeterRead[]): void {
+      transaction(() => {
+        db.prepare('DELETE FROM meter_reads WHERE point_id = ?').run(pointId);
+        const insert = db.prepare(
+          'INSERT INTO meter_reads (point_id, meter_serial, read_at, value, source, quarantined) VALUES (?, ?, ?, ?, ?, ?)',
+        );
+        for (const r of reads) {
+          insert.run(pointId, r.meterSerial, Date.parse(r.readAt), r.value, r.source, r.quarantined ? 1 : 0);
+        }
+      });
+    },
+
+    /** Every stored meter reading of one supply point, oldest first. */
+    meterReads(pointId: string): MeterRead[] {
+      const rows = db
+        .prepare('SELECT meter_serial, read_at, value, source, quarantined FROM meter_reads WHERE point_id = ? ORDER BY read_at')
+        .all(pointId) as Array<{ meter_serial: string; read_at: number; value: number; source: string; quarantined: number }>;
+      return rows.map(r => ({
+        meterSerial: r.meter_serial,
+        readAt: new Date(Number(r.read_at)).toISOString(),
+        value: r.value,
+        source: r.source,
+        quarantined: r.quarantined === 1,
+      }));
+    },
+
+    /** Whether a supply point has any half-hourly reading that starts in [from, to). */
+    hasReadingsBetween(pointId: string, from: number, to: number): boolean {
+      return (
+        db.prepare('SELECT 1 FROM readings WHERE point_id = ? AND start_at >= ? AND start_at < ? LIMIT 1').get(pointId, from, to) !==
+        undefined
+      );
     },
 
     /** Newest end time of any stored reading for these supply points, or null when there are none. */
