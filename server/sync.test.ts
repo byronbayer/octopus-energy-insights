@@ -81,7 +81,7 @@ const octopusGraphql = (world: World, init: RequestInit) => {
   if (query.includes('obtainKrakenToken')) return json({ data: { obtainKrakenToken: { token: 'jwt' } } });
   const gasPoint = (meters: unknown) => ({ data: { account: { properties: [{ gasMeterPoints: [meters] }] } } });
   if (query.includes('query GasMeters')) {
-    return json(gasPoint({ mprn: 'GAS1', meters: [{ id: '7', serialNumber: 'G1', imperial: false }] }));
+    return json(gasPoint({ mprn: 'GAS1', meters: [{ id: '7', serialNumber: 'G1', imperial: false, mechanism: 'S1' }] }));
   }
   if (query.includes('query GasMeterReads') && variables.meter === 7) {
     const start = variables.after === null ? 0 : Number(variables.after);
@@ -423,6 +423,8 @@ describe('runSync', () => {
       });
       const pages = calls.filter(c => String(c.init.body).includes('query GasMeterReads'));
       expect(pages).toHaveLength(2);
+      // The meter is SMETS1, so its half-hourly readings are in kWh.
+      expect(store.gasMeterUnits()).toEqual({ G1: 'kwh' });
     });
 
     it('keeps estimates and rejected readings, marked, and replaces the list on the next sync', async () => {

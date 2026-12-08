@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aggregateSlots, bucketEnd, bucketStart, chooseBucket } from './buckets';
-import type { Bucket, PricedSlot } from './types';
+import type { PricedSlot, TimeBucket } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const T0 = new Date(2026, 10, 1).getTime();
@@ -64,7 +64,7 @@ describe('bucketStart and bucketEnd', () => {
   });
 
   it('ends each bucket where the next one starts', () => {
-    const start = (bucket: Bucket) => bucketStart(at.getTime(), bucket);
+    const start = (bucket: TimeBucket) => bucketStart(at.getTime(), bucket);
     expect(bucketEnd(start('half-hour'), 'half-hour')).toBe(new Date(2026, 10, 30, 15, 0).getTime());
     expect(bucketEnd(start('hour'), 'hour')).toBe(new Date(2026, 10, 30, 15, 0).getTime());
     expect(bucketEnd(start('day'), 'day')).toBe(new Date(2026, 11, 1).getTime());

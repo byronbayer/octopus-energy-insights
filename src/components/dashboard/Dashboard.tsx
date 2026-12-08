@@ -5,6 +5,7 @@ import { Icons } from '../../ui/icons';
 import TimeSeriesChart from '../charts/TimeSeriesChart';
 import ChargingTable from './ChargingTable';
 import InsightsPanel, { type InsightsState } from './InsightsPanel';
+import MeterReadingsTable from './MeterReadingsTable';
 import ReadingsTable from './ReadingsTable';
 import SelectedPointCard from './SelectedPointCard';
 import StatCards, { type CompareTo } from './StatCards';
@@ -26,6 +27,8 @@ const USAGE_SUBTITLES: Record<Bucket, string> = {
   day: 'Daily totals',
   week: 'Weekly totals',
   month: 'Monthly totals',
+  reading:
+    'Usage since the previous meter reading, at the date each reading was taken. A gap can start or end outside the period.',
 };
 
 const BUCKET_UNITS: Record<Exclude<Bucket, 'half-hour'>, string> = {
@@ -33,6 +36,7 @@ const BUCKET_UNITS: Record<Exclude<Bucket, 'half-hour'>, string> = {
   day: 'day',
   week: 'week',
   month: 'month',
+  reading: 'gap between meter readings',
 };
 
 const EmptyState: React.FC<{ pointIds: string[] }> = ({ pointIds }) => (
@@ -146,7 +150,12 @@ const Dashboard: React.FC<DashboardProps> = ({
 
       {hasData && <InsightsPanel state={insights} />}
 
-      {hasData && <ReadingsTable rows={chartData} bucket={bucket} />}
+      {hasData &&
+        (data.meterReadings ? (
+          <MeterReadingsTable rows={data.meterReadings} />
+        ) : (
+          <ReadingsTable rows={chartData} bucket={bucket} />
+        ))}
 
       {data.charging.length > 0 && <ChargingTable sessions={data.charging} />}
 

@@ -142,6 +142,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
                   onEnergyTypeChange={setEnergyType}
                   gasUnit={gasUnit}
                   onGasUnitChange={setGasUnit}
+                  askGasUnit={Boolean(energy?.gasUnitUnknown)}
                 />
               }
             />
@@ -157,8 +158,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               <Notice tone="info" title="Worked out from meter readings">
                 <p>
                   Your gas meter doesn't send half-hourly readings, so this uses the meter readings Octopus holds,
-                  such as the ones you send in. The usage between two readings is shared evenly over the days
-                  between them: totals over whole months are accurate, but not the pattern within each gap.
+                  such as the ones you send in. The chart and the table show the usage between each reading and
+                  the one before. For the totals, each gap's usage is shared evenly over its days, so a period that
+                  starts or ends between two readings gets its share of that gap.
                 </p>
               </Notice>
             )}

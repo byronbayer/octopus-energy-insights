@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isActualRead, readIntervals, spreadInterval, type MeterRead } from './meterReads';
+import { describeReads, isActualRead, readIntervals, spreadInterval, type MeterRead } from './meterReads';
 
 const read = (readAt: string, value: number, overrides: Partial<MeterRead> = {}): MeterRead => ({
   meterSerial: 'G1',
@@ -98,5 +98,40 @@ describe('spreadInterval', () => {
 
   it('returns nothing for an interval shorter than half an hour', () => {
     expect(spreadInterval({ from: ms('2026-01-01T08:00:00Z'), to: ms('2026-01-01T08:10:00Z'), usage: 1 }, 0, Infinity)).toEqual([]);
+  });
+});
+
+describe('describeReads', () => {
+  it('says why each reading was or was not used, oldest first', () => {
+    const described = describeReads([
+      read('2026-04-01T00:00:00Z', 125),
+      read('2026-01-01T00:00:00Z', 100),
+      read('2026-02-01T00:00:00Z', 140, { source: 'ESTIMATE' }),
+      read('2026-02-15T00:00:00Z', 150, { quarantined: true }),
+      read('2026-03-01T00:00:00Z', 130),
+      read('2026-03-01T00:00:00Z', 0, { meterSerial: 'NEW', source: 'METER_EXCHANGE' }),
+    ]);
+
+    expect(described.map(d => [d.read.readAt.slice(0, 10), d.read.meterSerial, d.status])).toEqual([
+      ['2026-01-01', 'G1', 'first'],
+      ['2026-02-01', 'G1', 'estimate'],
+      ['2026-02-15', 'G1', 'rejected'],
+      ['2026-03-01', 'G1', 'used'],
+      ['2026-03-01', 'NEW', 'first'],
+      ['2026-04-01', 'G1', 'falling'],
+    ]);
+    expect(described[3].gap).toEqual({ from: ms('2026-01-01T00:00:00Z'), to: ms('2026-03-01T00:00:00Z'), usage: 30 });
+  });
+
+  it('gives the same gaps as readIntervals', () => {
+    const reads = [
+      read('2026-01-01T00:00:00Z', 100),
+      read('2026-02-01T00:00:00Z', 90),
+      read('2026-03-01T00:00:00Z', 120),
+      read('2026-03-15T00:00:00Z', 200, { source: 'ESTIMATE' }),
+      read('2026-04-01T00:00:00Z', 150),
+    ];
+    const gaps = describeReads(reads).flatMap(d => (d.gap ? [d.gap] : []));
+    expect(gaps).toEqual(readIntervals(reads).intervals);
   });
 });

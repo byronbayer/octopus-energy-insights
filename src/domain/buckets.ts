@@ -1,5 +1,5 @@
 import { withEv, withStandingCharge } from './slots';
-import type { Bucket, PricedSlot } from './types';
+import type { PricedSlot, TimeBucket } from './types';
 
 const MINUTE_MS = 60 * 1000;
 const HALF_HOUR_MS = 30 * MINUTE_MS;
@@ -7,7 +7,7 @@ const HOUR_MS = 2 * HALF_HOUR_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 /** How finely to group readings for a window: coarser as the window gets longer. */
-export const chooseBucket = (fromMs: number, toMs: number): Bucket => {
+export const chooseBucket = (fromMs: number, toMs: number): TimeBucket => {
   const span = toMs - fromMs;
   if (span <= 2 * DAY_MS) return 'half-hour';
   if (span <= 10 * DAY_MS) return 'hour';
@@ -23,7 +23,7 @@ const floorLocal = (ms: number, step: number): number => {
 };
 
 /** The start of the bucket that contains `ms`, in local time. Weeks start on Monday. */
-export const bucketStart = (ms: number, bucket: Bucket): number => {
+export const bucketStart = (ms: number, bucket: TimeBucket): number => {
   if (bucket === 'half-hour') return floorLocal(ms, HALF_HOUR_MS);
   if (bucket === 'hour') return floorLocal(ms, HOUR_MS);
   const d = new Date(ms);
@@ -34,7 +34,7 @@ export const bucketStart = (ms: number, bucket: Bucket): number => {
 };
 
 /** The start of the bucket after the one that starts at `startMs`. Days are 23 or 25 hours across a clock change. */
-export const bucketEnd = (startMs: number, bucket: Bucket): number => {
+export const bucketEnd = (startMs: number, bucket: TimeBucket): number => {
   if (bucket === 'half-hour') return startMs + HALF_HOUR_MS;
   if (bucket === 'hour') return startMs + HOUR_MS;
   const d = new Date(startMs);
@@ -59,7 +59,7 @@ interface Group {
  * Sums half-hourly slots into buckets. A bucket's unit rate is its cost over its kWh, counting only
  * slots that have a rate, so slots with an unknown rate don't drag the average down.
  */
-export const aggregateSlots = (slots: PricedSlot[], bucket: Bucket): PricedSlot[] => {
+export const aggregateSlots = (slots: PricedSlot[], bucket: TimeBucket): PricedSlot[] => {
   if (bucket === 'half-hour') return slots;
 
   const groups = new Map<number, Group>();

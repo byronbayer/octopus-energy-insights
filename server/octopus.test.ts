@@ -7,6 +7,7 @@ import {
   fetchReadings,
   fetchStandingCharges,
   fetchTariffRates,
+  gasUnitOfMechanism,
   HUNDRED_CUBIC_FEET_IN_M3,
   RATE_START_OF_TIME,
 } from './octopus';
@@ -444,8 +445,8 @@ describe('fetchGasMeterReads', () => {
         return inPoint({
           mprn: 'MPRN1',
           meters: [
-            { id: '1', serialNumber: 'OLD', imperial: true },
-            { id: '2', serialNumber: 'NEW', imperial: false },
+            { id: '1', serialNumber: 'OLD', imperial: true, mechanism: 'CR' },
+            { id: '2', serialNumber: 'NEW', imperial: false, mechanism: 'S2' },
           ],
         });
       }
@@ -465,10 +466,21 @@ describe('fetchGasMeterReads', () => {
           { meterSerial: 'OLD', readAt: '2025-05-06T23:00:00.000Z', value: 100 * HUNDRED_CUBIC_FEET_IN_M3, source: 'METER_EXCHANGE', quarantined: false },
           { meterSerial: 'NEW', readAt: '2026-12-02T00:00:00.000Z', value: 12.5, source: 'CUSTOMER', quarantined: false },
         ],
+        units: { OLD: null, NEW: 'm3' },
       },
     ]);
     // A token, the meter list, then one page per meter, all with the token after the first.
     expect(calls).toHaveLength(4);
     expect(calls.slice(1).every(c => header(c, 'Authorization') === 'jwt')).toBe(true);
+  });
+});
+
+describe('gasUnitOfMechanism', () => {
+  it('knows SMETS1 meters send kWh and SMETS2 meters m³, and nothing about other kinds', () => {
+    expect(gasUnitOfMechanism('S1')).toBe('kwh');
+    expect(gasUnitOfMechanism('S2')).toBe('m3');
+    expect(gasUnitOfMechanism('CR')).toBeNull();
+    expect(gasUnitOfMechanism('U')).toBeNull();
+    expect(gasUnitOfMechanism(null)).toBeNull();
   });
 });

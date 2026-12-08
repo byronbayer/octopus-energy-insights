@@ -7,6 +7,7 @@ import { encryptionKeyFrom, ConfigError } from './config';
 import { backupDb, openDb, type Db } from './db';
 import { decryptSecret, deriveKey, encryptSecret, isEncrypted, newSalt } from './secrets';
 import { createStore } from './store';
+import { newStore } from './testHelpers';
 
 const KEY = 'a-long-enough-passphrase';
 const OTHER_KEY = 'a-different-passphrase';
@@ -146,5 +147,19 @@ describe('backupDb', () => {
     const copy = openDb(outFile);
     expect(createStore(copy, { encryptionKey: KEY }).getCredentials()?.apiKey).toBe(OCTOPUS_KEY);
     copy.close();
+  });
+});
+
+describe('gas meter units', () => {
+  it("keeps each meter's unit, updating it from each sync and forgetting it when Octopus no longer knows", () => {
+    const store = newStore();
+    expect(store.gasMeterUnits()).toEqual({});
+
+    store.saveGasMeterUnits({ OLD: 'kwh', NEW: null });
+    store.saveGasMeterUnits({ NEW: 'm3' });
+    expect(store.gasMeterUnits()).toEqual({ OLD: 'kwh', NEW: 'm3' });
+
+    store.saveGasMeterUnits({ OLD: null });
+    expect(store.gasMeterUnits()).toEqual({ NEW: 'm3' });
   });
 });

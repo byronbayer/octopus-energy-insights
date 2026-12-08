@@ -28,10 +28,15 @@ const BUCKET_TITLES: Record<Bucket, string> = {
   day: 'Day',
   week: 'Week',
   month: 'Month',
+  reading: 'Between meter readings',
 };
 
-/** Days, weeks and months are totals, so they read better as bars than as a line. */
-const isBarBucket = (bucket: Bucket): boolean => bucket === 'day' || bucket === 'week' || bucket === 'month';
+/**
+ * Days, weeks and months are totals, so they read better as bars than as a line. So does the usage
+ * between two meter readings: a bar for each gap, at the date the later reading was taken.
+ */
+const isBarBucket = (bucket: Bucket): boolean =>
+  bucket === 'day' || bucket === 'week' || bucket === 'month' || bucket === 'reading';
 
 const formatRate = (rate: number | null, digits: number) => (rate === null ? '—' : `${rate.toFixed(digits)}p`);
 

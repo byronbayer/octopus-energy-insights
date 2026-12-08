@@ -1,16 +1,23 @@
 import { aggregateSlots, chooseBucket } from '../src/domain/buckets';
 import { chargingSessions } from '../src/domain/charging';
 import { comparisonWindow } from '../src/domain/compare';
-import { readIntervals, spreadInterval, type ReadInterval } from '../src/domain/meterReads';
+import { describeReads, readIntervals, spreadInterval, type DescribedRead, type ReadInterval } from '../src/domain/meterReads';
 import { PRESET_HOURS, readingsSpan } from '../src/domain/period';
 import { makeTariffRates } from '../src/domain/pricing';
-import { buildPricedSlots, dedupeReadings, summarise, type PointReadings } from '../src/domain/slots';
+import {
+  buildPricedSlots,
+  dedupeReadings,
+  summarise,
+  withStandingCharge,
+  type PointReadings,
+} from '../src/domain/slots';
 import { agreementsWithin, allSupplyPoints, selectImportPoints } from '../src/domain/supplyPoints';
 import { gasM3ToKwh, readingToKwh } from '../src/domain/units';
 import type {
   EnergyData,
   EnergyType,
   GasUnit,
+  MeterReadingRow,
   PeriodComparison,
   PeriodSpec,
   PricedSlot,
@@ -68,8 +75,9 @@ const toRates = (rows: StoredRate[]): Rate[] =>
  * Gas meters that send no half-hourly readings are filled in from their register readings (see
  * `meterReadsWithin`).
  * Returns the slots, the span they cover (null when there are no readings), how many readings had no
- * matching unit rate, how many had a unit rate but no standing charge, how many half hours were
- * spread from meter readings, and the gaps between meter readings that went down.
+ * matching unit rate, how many had a unit rate but no standing charge, how many half-hourly readings
+ * were worked out from meter readings and how many the meters sent, and the gaps between meter
+ * readings that went down.
  */
 const priceWindow = (
   store: Store,
@@ -83,21 +91,36 @@ const priceWindow = (
   range: TimeRange | null;
   unpriced: number;
   missingStandingCharge: number;
+  /** Half-hourly readings worked out from meter readings. */
   spread: number;
+  /** Half-hourly readings the meters sent. */
+  measured: number;
+  /** Half-hourly gas readings from meters whose unit isn't known, converted using `gasUnit`. */
+  unknownUnit: number;
   falling: ReadInterval[];
 } => {
   // 1. Readings for every point, converted to kWh. A meter swap can leave two serials covering the
   //    same half hour, so duplicates are removed per point (meters listed later on the account win).
   let spread = 0;
+  let measured = 0;
+  let unknownUnit = 0;
   const falling: ReadInterval[] = [];
+  // SMETS1 gas meters send kWh and SMETS2 meters m³; the sync records which each meter is. The
+  // setting is only for a meter whose kind Octopus doesn't say.
+  const units = type === 'gas' ? store.gasMeterUnits() : {};
   const perPoint: PointReadings[] = points.map(point => {
     const order = new Map(point.meters.map((m, i) => [m.serialNumber, i]));
     const rows = store
       .readingsBetween(point.id, from, to)
       .map((row, i) => ({ row, i }))
       .sort((a, b) => (order.get(a.row.meterSerial) ?? -1) - (order.get(b.row.meterSerial) ?? -1) || a.i - b.i)
-      .map(({ row }) => ({ startAt: iso(row.startAt), endAt: iso(row.endAt), value: row.value }));
-    const readings = dedupeReadings(rows).map(r => ({ ...r, value: readingToKwh(r.value, type, gasUnit) }));
+      .map(({ row }) => {
+        const unit = units[row.meterSerial];
+        if (type === 'gas' && !unit) unknownUnit++;
+        return { startAt: iso(row.startAt), endAt: iso(row.endAt), value: readingToKwh(row.value, type, unit ?? gasUnit) };
+      });
+    const readings = dedupeReadings(rows);
+    measured += readings.length;
     if (type !== 'gas') return { point, readings };
 
     const fromReads = meterReadsWithin(store, point.id, from, to);
@@ -107,9 +130,22 @@ const priceWindow = (
   });
 
   const range = readingsSpan(perPoint.flatMap(p => p.readings));
-  if (!range) return { slots: [], range: null, unpriced: 0, missingStandingCharge: 0, spread, falling };
+  if (!range) return { slots: [], range: null, unpriced: 0, missingStandingCharge: 0, spread, measured, unknownUnit, falling };
 
-  // 2. Unit rates and standing charges for every tariff in force while there are readings.
+  const ev = type === 'electricity' ? store.evChargingBetween(from, to) : new Map<number, number>();
+  return { ...priceReadings(store, perPoint, ev), range, spread, measured, unknownUnit, falling };
+};
+
+/**
+ * Prices readings in kWh with the tariff each point was on at the time, and combines the points per
+ * half hour (see buildPricedSlots). `ev` is car charging per half hour, for electricity.
+ */
+const priceReadings = (
+  store: Store,
+  perPoint: PointReadings[],
+  ev: Map<number, number>,
+): { slots: PricedSlot[]; unpriced: number; missingStandingCharge: number } => {
+  // Unit rates and standing charges for every tariff in force while there are readings.
   const tariffRanges = new Map<string, { from: number; to: number }>();
   for (const { point, readings } of perPoint) {
     const span = readingsSpan(readings);
@@ -139,10 +175,7 @@ const priceWindow = (
     );
   }
 
-  // 3. Price and combine. EV charging is part of the electricity readings, so it only applies there.
-  const ev = type === 'electricity' ? store.evChargingBetween(from, to) : new Map<number, number>();
-  const { slots, unpriced, missingStandingCharge } = buildPricedSlots(perPoint, tariffs, ev);
-  return { slots, range, unpriced, missingStandingCharge, spread, falling };
+  return buildPricedSlots(perPoint, tariffs, ev);
 };
 
 /**
@@ -175,6 +208,71 @@ const newestMeterRead = (store: Store, points: SupplyPoint[]): number | null => 
   return ends.length ? Math.max(...ends) : null;
 };
 
+/**
+ * For a period whose usage all comes from meter readings: one slot for each gap between readings
+ * that overlaps it, running from one reading to the next and priced over the whole gap, standing
+ * charges included; and every reading from the start of the first gap to the end of the last, newest
+ * first. The gaps are the ones `meterReadsWithin` spreads, so the two views agree.
+ */
+const readingsView = (
+  store: Store,
+  points: SupplyPoint[],
+  from: number,
+  to: number,
+): { slots: PricedSlot[]; rows: MeterReadingRow[] } => {
+  const slots: PricedSlot[] = [];
+  const rows: Array<{ at: number; row: MeterReadingRow }> = [];
+  for (const point of points.filter(p => p.type === 'gas')) {
+    const described = describeReads(store.meterReads(point.id));
+    let spanFrom = Infinity;
+    let spanTo = -Infinity;
+    // Gaps the meter sent half-hourly readings for are left to those, as in meterReadsWithin.
+    const spreadable = (gap: ReadInterval) => !store.hasReadingsBetween(point.id, gap.from, gap.to);
+    const priceGap = (gap: ReadInterval): PricedSlot => {
+      const readings = spreadInterval(gap, gap.from, gap.to).map(r => ({ ...r, value: gasM3ToKwh(r.value) }));
+      const priced = priceReadings(store, [{ point, readings }], new Map()).slots;
+      const summary = summarise(priced);
+      const slot: PricedSlot = {
+        startAt: iso(gap.from),
+        endAt: iso(gap.to),
+        kwh: summary.totalKwh,
+        cost: summary.totalCost,
+        unitRate: priced.some(p => p.unitRate !== null) ? summary.averageRate : null,
+      };
+      return withStandingCharge(slot, summary.standingCharge ?? 0);
+    };
+    const sinceOf = (gap: ReadInterval, slot: PricedSlot): MeterReadingRow['since'] => ({
+      from: iso(gap.from),
+      m3: gap.usage,
+      kwh: slot.kwh,
+      spend: slot.cost + (slot.standingCharge ?? 0),
+    });
+
+    const shown = new Map<DescribedRead, PricedSlot>();
+    for (const d of described) {
+      const gap = d.gap;
+      if (!gap || gap.to <= from || gap.from >= to || !spreadable(gap)) continue;
+      const slot = priceGap(gap);
+      slots.push(slot);
+      shown.set(d, slot);
+      spanFrom = Math.min(spanFrom, gap.from);
+      spanTo = Math.max(spanTo, gap.to);
+    }
+    for (const d of described) {
+      const at = Date.parse(d.read.readAt);
+      if (at < spanFrom || at > spanTo) continue;
+      const row: MeterReadingRow = { readAt: d.read.readAt, value: d.read.value, source: d.read.source, status: d.status };
+      // The first reading listed ends a gap before the chart starts; its usage is still worth showing.
+      const slot = shown.get(d) ?? (d.gap && spreadable(d.gap) ? priceGap(d.gap) : undefined);
+      rows.push({ at, row: d.gap && slot ? { ...row, since: sinceOf(d.gap, slot) } : row });
+    }
+  }
+  return {
+    slots: slots.sort((a, b) => Date.parse(a.endAt) - Date.parse(b.endAt)),
+    rows: rows.sort((a, b) => b.at - a.at).map(r => r.row),
+  };
+};
+
 const shortDate = (ms: number): string =>
   new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -182,6 +280,10 @@ interface LoadedWindow extends HalfHourlyData {
   /** The window that was asked for (ms), which can be wider than the readings found in it. */
   from: number;
   to: number;
+  /** Half-hourly readings the meters sent, as opposed to ones worked out from meter readings. */
+  measured: number;
+  /** Some gas readings came from a meter whose unit isn't known, so the gas unit setting was used. */
+  gasUnitUnknown?: true;
 }
 
 const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit: GasUnit): LoadedWindow => {
@@ -202,7 +304,7 @@ const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit:
     const known = ends.filter((t): t is number => t !== null);
     const newest = known.length ? Math.max(...known) : null;
     const hours = PRESET_HOURS[period.timeframe] * HOUR_MS;
-    if (newest === null) return { points: candidates, slots: [], range: null, warnings, from: 0, to: hours };
+    if (newest === null) return { points: candidates, slots: [], range: null, warnings, from: 0, to: hours, measured: 0 };
     to = newest - (period.offset ?? 0) * hours;
     from = to - hours;
   } else {
@@ -215,7 +317,7 @@ const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit:
   const window: TimeRange = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
   const points = selectImportPoints(candidates, type, window);
 
-  const { slots, range, unpriced, missingStandingCharge, spread, falling } = priceWindow(
+  const { slots, range, unpriced, missingStandingCharge, spread, measured, unknownUnit, falling } = priceWindow(
     store,
     points,
     type,
@@ -239,7 +341,17 @@ const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit:
       `${missingStandingCharge} reading${one ? ' has' : 's have'} no matching standing charge, so ${one ? 'its' : 'their'} share of the standing charge is missing from the spend.`,
     );
   }
-  return { points, slots, range, warnings, from, to, ...(spread > 0 ? { fromMeterReads: true as const } : {}) };
+  return {
+    points,
+    slots,
+    range,
+    warnings,
+    from,
+    to,
+    measured,
+    ...(spread > 0 ? { fromMeterReads: true as const } : {}),
+    ...(unknownUnit > 0 ? { gasUnitUnknown: true as const } : {}),
+  };
 };
 
 /**
@@ -281,13 +393,18 @@ const compareWith = (
  * for the previous period and the same period last year.
  */
 export const getEnergyData = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit: GasUnit): EnergyData => {
-  const { points, slots: halfHourly, range, warnings, from, to, fromMeterReads } = loadWindow(store, type, period, gasUnit);
-  const bucket = chooseBucket(from, to);
+  const { points, slots: halfHourly, range, warnings, from, to, fromMeterReads, measured, gasUnitUnknown } = loadWindow(
+    store,
+    type,
+    period,
+    gasUnit,
+  );
+  const timeBucket = chooseBucket(from, to);
   if (!range) {
     return {
       points,
       slots: [],
-      bucket,
+      bucket: timeBucket,
       range: null,
       summary: summarise([]),
       comparisons: { previous: null, lastYear: null },
@@ -300,15 +417,21 @@ export const getEnergyData = (store: Store, type: EnergyType, period: PeriodSpec
   const compare = (kind: 'previous' | 'lastYear') =>
     compareWith(store, type, gasUnit, comparisonWindow(from, to, kind, coveredTo));
 
+  // A meter read by hand is shown as its readings, one group per gap between them. A period that
+  // also has half-hourly readings is grouped by time, as those have a real pattern to show.
+  const byReadings = fromMeterReads && measured === 0 ? readingsView(store, points, from, to) : null;
+
   return {
     points,
-    slots: aggregateSlots(halfHourly, bucket),
-    bucket,
+    slots: byReadings ? byReadings.slots : aggregateSlots(halfHourly, timeBucket),
+    bucket: byReadings ? 'reading' : timeBucket,
     range,
     summary: summarise(halfHourly),
     comparisons: { previous: compare('previous'), lastYear: compare('lastYear') },
     charging: chargingSessions(halfHourly),
     warnings,
     ...(fromMeterReads ? { fromMeterReads } : {}),
+    ...(byReadings ? { meterReadings: byReadings.rows } : {}),
+    ...(gasUnitUnknown ? { gasUnitUnknown } : {}),
   };
 };

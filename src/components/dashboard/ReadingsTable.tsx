@@ -9,6 +9,7 @@ const ROWS_PER_PAGE: Record<Bucket, number> = {
   day: 7,
   week: 13,
   month: 12,
+  reading: 12,
 };
 
 const HEADINGS: Record<Bucket, string> = {
@@ -17,6 +18,7 @@ const HEADINGS: Record<Bucket, string> = {
   day: 'Daily Totals',
   week: 'Weekly Totals',
   month: 'Monthly Totals',
+  reading: 'Between Meter Readings',
 };
 
 const ReadingsTable: React.FC<{ rows: ChartData[]; bucket: Bucket }> = ({ rows, bucket }) => {

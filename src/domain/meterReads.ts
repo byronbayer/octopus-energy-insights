@@ -1,4 +1,4 @@
-import type { Reading } from './types';
+import type { MeterReadingRow, Reading } from './types';
 
 const HALF_HOUR_MS = 30 * 60 * 1000;
 
@@ -60,6 +60,37 @@ export const readIntervals = (reads: MeterRead[]): { intervals: ReadInterval[]; 
     }
   }
   return { intervals: intervals.sort((a, b) => a.from - b.from), falling: falling.sort((a, b) => a.from - b.from) };
+};
+
+/** A reading with whether it was used, and the gap it ends when it was. */
+export interface DescribedRead {
+  read: MeterRead;
+  status: MeterReadingRow['status'];
+  /** The gap from the previous actual reading of the same meter, when status is 'used'. */
+  gap?: ReadInterval;
+}
+
+/**
+ * Every reading, oldest first, with whether it was used and why not, matching `readIntervals`: an
+ * actual reading ends a gap from the previous actual reading of its meter, unless it is the meter's
+ * first or is lower than that reading.
+ */
+export const describeReads = (reads: MeterRead[]): DescribedRead[] => {
+  const previous = new Map<string, MeterRead>();
+  const sorted = [...reads].sort((a, b) => Date.parse(a.readAt) - Date.parse(b.readAt));
+  return sorted.map((read): DescribedRead => {
+    if (read.quarantined) return { read, status: 'rejected' };
+    if (!isActualRead(read)) return { read, status: 'estimate' };
+    const before = previous.get(read.meterSerial);
+    previous.set(read.meterSerial, read);
+    if (!before || Date.parse(before.readAt) >= Date.parse(read.readAt)) return { read, status: 'first' };
+    if (read.value < before.value) return { read, status: 'falling' };
+    return {
+      read,
+      status: 'used',
+      gap: { from: Date.parse(before.readAt), to: Date.parse(read.readAt), usage: read.value - before.value },
+    };
+  });
 };
 
 /** Rounds to the nearest half hour, as readings are stored per half hour. */

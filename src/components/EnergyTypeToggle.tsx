@@ -6,9 +6,20 @@ interface EnergyTypeToggleProps {
   onEnergyTypeChange: (type: EnergyType) => void;
   gasUnit: GasUnit;
   onGasUnitChange: (unit: GasUnit) => void;
+  /**
+   * Offer the choice of gas unit. Only needed when a gas meter sends half-hourly readings and Octopus
+   * doesn't say whether it is SMETS1 or SMETS2; otherwise the app knows.
+   */
+  askGasUnit?: boolean;
 }
 
-const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({ energyType, onEnergyTypeChange, gasUnit, onGasUnitChange }) => (
+const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
+  energyType,
+  onEnergyTypeChange,
+  gasUnit,
+  onGasUnitChange,
+  askGasUnit = false,
+}) => (
   <div className="flex flex-wrap items-center gap-3">
     <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
       <button
@@ -29,7 +40,7 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({ energyType, onEnerg
       </button>
     </div>
 
-    {energyType === 'gas' && (
+    {energyType === 'gas' && askGasUnit && (
       <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
         Gas meter reports in
         <select

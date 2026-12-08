@@ -204,8 +204,22 @@ const labels = (slot: PricedSlot, bucket: Bucket): { axisLabel: string; tooltipL
         axisLabel: start.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }),
         tooltipLabel: start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
       };
+    case 'reading': {
+      // A gap between two meter readings is labelled with the day the later reading was taken.
+      const end = new Date(slot.endAt);
+      const days = Math.round((end.getTime() - start.getTime()) / DAY_MS);
+      return {
+        axisLabel: end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }),
+        tooltipLabel: `${dayMonthYear(start)} to ${dayMonthYear(end)} (${days} day${days === 1 ? '' : 's'})`,
+      };
+    }
   }
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const dayMonthYear = (date: Date): string =>
+  date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export const toChartData = (slots: PricedSlot[], bucket: Bucket): ChartData[] =>
   slots.map(s =>
