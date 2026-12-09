@@ -30,9 +30,9 @@ const ChargingTable: React.FC<{ sessions: ChargingSession[] }> = ({ sessions }) 
         <div>
           <div className="flex items-center space-x-2">
             <div className="w-1.5 h-6 bg-pink-600 rounded-full"></div>
-            <h2 className="text-2xl font-bold text-slate-900">Car Charging</h2>
+            <h2 className="text-2xl font-bold text-shade-900">Car Charging</h2>
           </div>
-          <p className="text-slate-500 text-sm mt-1">
+          <p className="text-shade-500 text-sm mt-1">
             {`${sessions.length} session${sessions.length === 1 ? '' : 's'}, ${totalKwh.toFixed(1)} kWh` +
               (coveredKwh > 0 ? `, ${coveredKwh.toFixed(1)} kWh covered by Drive Pack` : '') +
               '. Times are to the half hour.'}
@@ -41,10 +41,10 @@ const ChargingTable: React.FC<{ sessions: ChargingSession[] }> = ({ sessions }) 
         <Pager page={page} totalPages={totalPages} onChange={setPage} />
       </div>
 
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+      <div className="bg-shade-0 rounded-3xl shadow-sm border border-shade-100 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-slate-500 text-xs uppercase font-bold tracking-wider">
+            <thead className="bg-shade-50 text-shade-500 text-xs uppercase font-bold tracking-wider">
               <tr>
                 <th className="px-6 py-4">Day</th>
                 <th className="px-6 py-4">Time</th>
@@ -56,26 +56,26 @@ const ChargingTable: React.FC<{ sessions: ChargingSession[] }> = ({ sessions }) 
                 {coveredKwh > 0 && <th className="px-6 py-4 text-right">Paid By</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-shade-100">
               {visible.map(s => {
                 const start = new Date(s.startAt);
                 const end = new Date(s.endAt);
                 const endLabel = day(end) === day(start) ? time(end) : `${time(end)} next day`;
                 const covered = s.includedKwh >= s.kwh - 0.001 ? 'Drive Pack' : s.includedKwh > 0 ? 'Partly Drive Pack' : 'Unit rate';
                 return (
-                  <tr key={s.startAt} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-6 py-4 whitespace-nowrap font-medium text-slate-900">{day(start)}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-slate-700">
+                  <tr key={s.startAt} className="hover:bg-shade-50/50 transition-colors">
+                    <td className="px-6 py-4 whitespace-nowrap font-medium text-shade-900">{day(start)}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-shade-700">
                       {time(start)} – {endLabel}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-slate-700">
+                    <td className="px-6 py-4 whitespace-nowrap text-right text-shade-700">
                       {formatDuration(end.getTime() - start.getTime())}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right font-mono font-semibold text-slate-900">{s.kwh.toFixed(2)}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right font-mono text-slate-700">
+                    <td className="px-6 py-4 whitespace-nowrap text-right font-mono font-semibold text-shade-900">{s.kwh.toFixed(2)}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right font-mono text-shade-700">
                       {s.valueAtUnitRate === null ? '—' : formatGbp(s.valueAtUnitRate)}
                     </td>
-                    {coveredKwh > 0 && <td className="px-6 py-4 whitespace-nowrap text-right text-slate-700">{covered}</td>}
+                    {coveredKwh > 0 && <td className="px-6 py-4 whitespace-nowrap text-right text-shade-700">{covered}</td>}
                   </tr>
                 );
               })}

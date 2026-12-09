@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import type { Bucket, ChartData } from '../../domain/types';
 import { COLORS } from '../../ui/icons';
+import { CHART_NEUTRALS, useTheme } from '../../ui/theme';
 
 type Variant = 'usage' | 'price';
 
@@ -56,15 +57,15 @@ const ChartTooltip: React.FC<{
   const v = VARIANTS[variant];
   const usageDigits = bucket === 'half-hour' || bucket === 'hour' ? 3 : 2;
   return (
-    <div className="bg-white p-4 border border-slate-200 shadow-xl rounded-2xl min-w-[180px] z-50">
-      <div className="border-b border-slate-100 pb-2 mb-3">
-        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{BUCKET_TITLES[bucket]}</p>
-        <p className="text-xs font-bold text-slate-800">{d.tooltipLabel}</p>
+    <div className="bg-shade-0 p-4 border border-shade-200 shadow-xl rounded-2xl min-w-[180px] z-50">
+      <div className="border-b border-shade-100 pb-2 mb-3">
+        <p className="text-[10px] font-bold text-shade-400 uppercase tracking-widest">{BUCKET_TITLES[bucket]}</p>
+        <p className="text-xs font-bold text-shade-800">{d.tooltipLabel}</p>
       </div>
       {variant === 'usage' ? (
         <div className="space-y-3">
           <div>
-            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Usage</p>
+            <p className="text-[10px] text-shade-500 uppercase font-bold tracking-tighter">Usage</p>
             <p className="text-lg font-bold leading-none" style={{ color: v.color }}>
               {d.consumption.toFixed(usageDigits)} kWh
             </p>
@@ -74,33 +75,33 @@ const ChartTooltip: React.FC<{
               </p>
             ) : null}
           </div>
-          <div className="flex justify-between pt-2 border-t border-slate-100">
+          <div className="flex justify-between pt-2 border-t border-shade-100">
             <div>
-              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Cost</p>
-              <p className="font-bold text-slate-800">£{d.cost.toFixed(2)}</p>
+              <p className="text-[10px] text-shade-500 uppercase font-bold tracking-tighter">Cost</p>
+              <p className="font-bold text-shade-800">£{d.cost.toFixed(2)}</p>
               {d.standingCharge ? (
-                <p className="text-[10px] text-slate-500 font-medium">incl. £{d.standingCharge.toFixed(2)} standing</p>
+                <p className="text-[10px] text-shade-500 font-medium">incl. £{d.standingCharge.toFixed(2)} standing</p>
               ) : null}
             </div>
             <div className="text-right">
-              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Rate</p>
-              <p className="font-bold text-slate-400">{formatRate(d.unitRate, 1)}</p>
+              <p className="text-[10px] text-shade-500 uppercase font-bold tracking-tighter">Rate</p>
+              <p className="font-bold text-shade-400">{formatRate(d.unitRate, 1)}</p>
             </div>
           </div>
         </div>
       ) : (
         <div className="space-y-3">
           <div>
-            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">
+            <p className="text-[10px] text-shade-500 uppercase font-bold tracking-tighter">
               {bucket === 'half-hour' ? 'Unit Rate' : 'Average Unit Rate'}
             </p>
-            <p className="text-lg font-bold leading-none text-blue-600">
+            <p className="text-lg font-bold leading-none text-blue-600 dark:text-blue-400">
               {d.unitRate === null ? 'Unknown' : `${d.unitRate.toFixed(2)} p/kWh`}
             </p>
           </div>
-          <div className="pt-2 border-t border-slate-100">
-            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-tighter">Consumption</p>
-            <p className="font-bold text-slate-800">{d.consumption.toFixed(usageDigits)} kWh</p>
+          <div className="pt-2 border-t border-shade-100">
+            <p className="text-[10px] text-shade-500 uppercase font-bold tracking-tighter">Consumption</p>
+            <p className="font-bold text-shade-800">{d.consumption.toFixed(usageDigits)} kWh</p>
           </div>
         </div>
       )}
@@ -121,6 +122,7 @@ const BRUSH_THRESHOLD = 48;
 
 const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({ variant, data, bucket, activeIndex, onPointSelect }) => {
   const v = VARIANTS[variant];
+  const neutrals = CHART_NEUTRALS[useTheme().resolved];
   const gradientId = `gradient-${variant}`;
   const active = activeIndex !== null ? data[activeIndex] : undefined;
   const axisLabels = useMemo(() => new Map(data.map(d => [d.startAt, d.axisLabel])), [data]);
@@ -161,17 +163,17 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({ variant, data, bucket
               </linearGradient>
             ))}
           </defs>
-          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={neutrals.grid} />
           <XAxis
             dataKey="startAt"
             tickFormatter={formatTick}
             axisLine={false}
             tickLine={false}
-            tick={{ fontSize: 10, fill: '#94a3b8' }}
+            tick={{ fontSize: 10, fill: neutrals.tick }}
             minTickGap={24}
             interval="preserveStartEnd"
           />
-          <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748b' }} unit={v.unit} />
+          <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: neutrals.axis }} unit={v.unit} />
           <Tooltip
             content={<ChartTooltip variant={variant} bucket={bucket} />}
             cursor={{ stroke: v.color, strokeWidth: 1, strokeDasharray: '5 5' }}
@@ -215,8 +217,8 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({ variant, data, bucket
               dataKey="startAt"
               tickFormatter={formatTick}
               height={30}
-              stroke="#e2e8f0"
-              fill="#f8fafc"
+              stroke={neutrals.brushStroke}
+              fill={neutrals.brushFill}
               travellerWidth={10}
               gap={1}
             />

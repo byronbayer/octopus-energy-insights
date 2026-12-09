@@ -23,7 +23,7 @@ describe('StatCards', () => {
     expect(html).toContain('▼ 7%');
     expect(html).toContain('text-green-600');
     expect(html).toContain('No change');
-    expect(html).toContain('text-slate-400');
+    expect(html).toContain('text-shade-400');
     expect(html).toContain('Compared with 1 Oct – 31 Oct 2026');
   });
 

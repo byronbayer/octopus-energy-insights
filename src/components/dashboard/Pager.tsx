@@ -21,20 +21,20 @@ interface PagerProps {
 }
 
 const buttonClass =
-  'text-slate-500 hover:text-pink-600 disabled:opacity-30 disabled:hover:text-slate-500 font-bold px-2';
+  'text-shade-500 hover:text-pink-600 dark:hover:text-pink-400 disabled:opacity-30 disabled:hover:text-shade-500 font-bold px-2';
 
 /** First, previous, next and last page buttons. Shows nothing when there is only one page. */
 const Pager: React.FC<PagerProps> = ({ page, totalPages, onChange }) => {
   if (totalPages <= 1) return null;
   return (
-    <div className="flex items-center space-x-2 bg-white px-4 py-2 rounded-xl shadow-sm border border-slate-100">
+    <div className="flex items-center space-x-2 bg-shade-0 px-4 py-2 rounded-xl shadow-sm border border-shade-100">
       <button onClick={() => onChange(1)} disabled={page === 1} className={buttonClass} aria-label="First page">
         &laquo;
       </button>
       <button onClick={() => onChange(page - 1)} disabled={page === 1} className={buttonClass}>
         &larr; Prev
       </button>
-      <div className="text-sm font-semibold text-slate-700 px-2">
+      <div className="text-sm font-semibold text-shade-700 px-2">
         Page {page} of {totalPages}
       </div>
       <button onClick={() => onChange(page + 1)} disabled={page === totalPages} className={buttonClass}>

@@ -23,8 +23,8 @@ interface DashboardPageProps {
 }
 
 const Spinner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="bg-white p-20 rounded-3xl border border-slate-100 flex items-center justify-center text-slate-500 font-medium">
-    <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
+  <div className="bg-shade-0 p-20 rounded-3xl border border-shade-100 flex items-center justify-center text-shade-500 font-medium">
+    <div className="w-5 h-5 border-2 border-shade-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
     {children}
   </div>
 );
@@ -32,7 +32,7 @@ const Spinner: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
   <button
     onClick={onClick}
-    className="mt-3 bg-white text-red-700 border border-red-200 text-xs font-bold px-4 py-2 rounded-xl hover:bg-red-100 transition-colors"
+    className="mt-3 bg-shade-0 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-500/30 text-xs font-bold px-4 py-2 rounded-xl hover:bg-red-100 dark:hover:bg-red-500/15 transition-colors"
   >
     Try again
   </button>
@@ -91,7 +91,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, inDemo, onOpenSet
   const downloading = sync.running && neverSynced;
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-12">
+    <div className="min-h-screen bg-shade-50 pb-12">
       <NavBar
         accountNumber={status.accountNumber ?? account?.number}
         sync={sync}
@@ -154,9 +154,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, inDemo, onOpenSet
               tabs={both ? BOTH_TABS : undefined}
               heading={
                 <>
-                  <h2 className="text-3xl font-bold text-slate-900">Your Energy</h2>
-                  <p className="text-slate-500 mt-1">
-                    Supply Address: <span className="text-slate-900 font-semibold">{addresses}</span>
+                  <h2 className="text-3xl font-bold text-shade-900">Your Energy</h2>
+                  <p className="text-shade-500 mt-1">
+                    Supply Address: <span className="text-shade-900 font-semibold">{addresses}</span>
                   </p>
                 </>
               }

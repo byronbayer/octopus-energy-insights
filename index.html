@@ -8,6 +8,19 @@
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#ec4899" />
+    <script>
+      // Sets the light or dark theme before the page first draws, so a dark page doesn't flash white
+      // while the app loads. It must agree with resolveTheme and THEME_KEY in src/ui/theme.tsx.
+      (function () {
+        var choice = "system";
+        try {
+          choice = JSON.parse(localStorage.getItem("octopus_insights_theme")) || "system";
+        } catch (e) {}
+        var dark = choice === "dark" || (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   </head>

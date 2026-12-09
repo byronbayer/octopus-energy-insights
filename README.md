@@ -6,15 +6,25 @@ A self-hosted dashboard for Octopus Energy smart meter data. A small server down
 - Gas and electricity side by side, a month at a time.
 - Optional AI insights and recommendations from Claude.
 - Optional car charging from a myenergi zappi, including Intelligent Drive Pack pricing.
+- Light and dark themes. It follows your device's setting until you pick one with the sun or moon button at the top of the dashboard. The choice is saved in that browser.
 
-![The dashboard: usage, spend and car charging tiles above a chart of daily usage, with the car's charging stacked on the rest of the house](docs/screenshots/dashboard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+  <img src="docs/screenshots/dashboard.png" alt="The dashboard: usage, spend and car charging tiles above a chart of daily usage, with the car's charging stacked on the rest of the house">
+</picture>
 
 <p>
-  <img src="docs/screenshots/gas.png" alt="The gas dashboard: usage, spend and unit rate tiles above a chart of daily gas usage, higher on cold days" width="49%">
-  <img src="docs/screenshots/both.png" alt="Both: total, electricity and gas spend tiles above a chart of each month's electricity and gas spend, stacked" width="49%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/gas-dark.png">
+    <img src="docs/screenshots/gas.png" alt="The gas dashboard: usage, spend and unit rate tiles above a chart of daily gas usage, higher on cold days" width="49%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/both-dark.png">
+    <img src="docs/screenshots/both.png" alt="Both: total, electricity and gas spend tiles above a chart of each month's electricity and gas spend, stacked" width="49%">
+  </picture>
 </p>
 
-All screenshots use the demo's made-up data (`pnpm demo`; see [Develop](#develop)).
+All screenshots use the demo's made-up data (`pnpm demo`; see [Develop](#develop)). The top three follow your own light or dark setting.
 
 ## Contents
 
@@ -301,11 +311,11 @@ Requires Node.js 26 or later (the server uses the built-in `node:sqlite`) and [p
 | `pnpm probe:dispatches` | Read-only check of Octopus smart charging dispatches for your account |
 | `pnpm probe:zappi 2026-11` | Read-only check of a month of zappi charging against your meter readings. Needs the `MYENERGI_*` values in `.env` |
 | `pnpm demo` | The app on made-up data at http://localhost:8090 (sign in as `admin` / `demo`). Run `pnpm build` first |
-| `pnpm screenshots` | Retakes the README screenshots from the demo, and renders the PNG site icons from `public/favicon.svg`. Needs Chrome or Edge, and `pnpm build` first |
+| `pnpm screenshots` | Retakes the README screenshots from the demo, in light and (for the top three) dark, and renders the PNG site icons from `public/favicon.svg`. Needs Chrome or Edge, and `pnpm build` first |
 
 ### Demo and screenshots
 
-`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. Open http://localhost:8090 and sign in as `admin` with the password `demo`, or press **Try the demo**. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
+`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. Open http://localhost:8090 and sign in as `admin` with the password `demo`, or press **Try the demo**. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them. The dashboard, gas and Both screenshots are also taken in the dark theme, as `*-dark.png`, and the README shows whichever matches the reader's own setting.
 
 ### Build the image with checks
 
@@ -336,7 +346,7 @@ scripts/
   demo.ts           The app on made-up data; screenshots.ts takes the README screenshots from it
   vitest.mjs        Starts Vitest from the real-cased path, for Windows terminals
 public/             Site icons, copied into the build as they are
-docs/screenshots/   README screenshots
+docs/screenshots/   README screenshots; *-dark.png are the dark theme versions
 src/
   api/          Browser calls to the server's /api
   domain/       Pure functions and types: periods, grouping, comparisons, supply points,
@@ -344,7 +354,7 @@ src/
                 shared with the server
   hooks/        TanStack Query hooks and localStorage state
   components/   React components; dashboard/ holds the dashboard sections
-  ui/           Icons, colours and formatting helpers
+  ui/           Icons, colours, the light and dark theme, and formatting helpers
 ```
 
 ### How the code works
@@ -377,6 +387,14 @@ Each download records how far it has got in the `sync_state` table, and the next
 - Old Octopus tariffs list some prices with no start date. These are stored as starting in 1970.
 
 **AI insights.** Each answer is stored under a SHA-256 of the model, the system prompt and the question (`server/claude.ts`). Any change to the prompt wording, even one word, turns every period into a new question, so the next time each period is viewed is a new, paid call to Claude. Wording that only some periods need, such as the note about gas from meter readings, is added only for those periods, so the others keep their stored answers.
+
+**Light and dark.** The dashboard follows the device's `prefers-color-scheme` until someone picks Light, Dark or Match device from the button in the header (`src/components/ThemeToggle.tsx`). The choice is saved in the browser's localStorage under `octopus_insights_theme`, not on the server, so each device can differ.
+
+- `ThemeProvider` in `src/ui/theme.tsx` puts a `dark` class on `<html>`, and Tailwind's `dark:` variants key off it. A small script in `index.html` does the same before the app loads, so a dark page doesn't flash white. It repeats `resolveTheme`, so change the two together.
+- Greys on the dashboard use the `shade-*` colours (`bg-shade-0`, `text-shade-500` and so on), not `slate-*` or `white`. `shade` is a set of CSS variables in `src/index.css`: in light mode it is exactly Tailwind's slate, and in dark mode it runs the other way. A class written with `slate-*` looks the same in both themes, which is right only for things meant to stay dark: the login page, Settings and the AI analyst card.
+- Coloured accents (pale tinted fills, dark tinted text) need a `dark:` partner, for example `bg-pink-50 dark:bg-pink-500/15` or `text-pink-600 dark:text-pink-400`. Without one they glare or disappear on a dark page.
+- Recharts takes some colours as props rather than classes, so the charts' grid, axis and brush greys come from `CHART_NEUTRALS` for the current theme.
+- `pnpm screenshots` takes the README pictures with the device set to light, and the `-dark` ones with it set to dark, so how your computer is set doesn't change them.
 
 **Tests.**
 

@@ -8,8 +8,8 @@ import SettingsView from './components/SettingsView';
 import { SESSION_KEY, STATUS_KEY, useSession, useStatus } from './hooks/queries';
 
 const FullPageSpinner: React.FC<{ label: string }> = ({ label }) => (
-  <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-500 font-medium">
-    <div className="w-5 h-5 border-2 border-slate-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
+  <div className="min-h-screen bg-shade-50 flex items-center justify-center text-shade-500 font-medium">
+    <div className="w-5 h-5 border-2 border-shade-200 border-t-pink-600 rounded-full animate-spin mr-3"></div>
     {label}
   </div>
 );

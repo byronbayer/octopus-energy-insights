@@ -34,16 +34,16 @@ const PRESET_LENGTHS: Record<PresetTimeFrame, string> = {
 };
 
 const inputClass = (invalid: boolean) =>
-  `block w-full bg-slate-50 border ${
-    invalid ? 'border-red-300 ring-1 ring-red-100' : 'border-slate-200'
-  } rounded-xl pl-10 pr-4 py-2.5 text-slate-700 focus:ring-2 focus:ring-pink-500 focus:outline-none font-medium transition-all cursor-pointer`;
+  `block w-full bg-shade-50 border ${
+    invalid ? 'border-red-300 dark:border-red-500/60 ring-1 ring-red-100 dark:ring-red-500/20' : 'border-shade-200'
+  } rounded-xl pl-10 pr-4 py-2.5 text-shade-700 focus:ring-2 focus:ring-pink-500 focus:outline-none font-medium transition-all cursor-pointer`;
 
 const DateField: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
   <div className={`space-y-2 group flex-1 ${className ?? ''}`}>
-    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">{label}</label>
+    <label className="text-[10px] font-bold text-shade-400 uppercase tracking-widest ml-1">{label}</label>
     <div className="relative">
       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none z-10">
-        <Icons.Calendar className="w-4 h-4 text-slate-400 group-focus-within:text-pink-500 transition-colors" />
+        <Icons.Calendar className="w-4 h-4 text-shade-400 group-focus-within:text-pink-500 transition-colors" />
       </div>
       {children}
     </div>
@@ -63,8 +63,8 @@ const NavButton: React.FC<{
     disabled={disabled}
     title={title}
     aria-label={title}
-    className={`bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-50 flex items-center justify-center rounded-xl transition-all ${
-      compact ? 'h-[42px] w-[42px] border border-slate-200' : 'h-[46px] w-[46px]'
+    className={`bg-shade-100 text-shade-600 hover:bg-shade-200 disabled:opacity-50 flex items-center justify-center rounded-xl transition-all ${
+      compact ? 'h-[42px] w-[42px] border border-shade-200' : 'h-[46px] w-[46px]'
     }`}
   >
     {direction === 'prev' ? <Icons.ChevronLeft className="w-5 h-5" /> : <Icons.ChevronRight className="w-5 h-5" />}
@@ -135,9 +135,9 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
     <button
       onClick={() => startDate && endDate && showRange(startDate, endDate)}
       disabled={disabled}
-      className="bg-slate-900 text-white font-bold px-8 py-3 rounded-xl hover:bg-slate-800 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center space-x-2 h-[46px]"
+      className="bg-shade-900 text-shade-0 font-bold px-8 py-3 rounded-xl hover:bg-shade-800 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center space-x-2 h-[46px]"
     >
-      {busy && <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin"></div>}
+      {busy && <div className="w-4 h-4 border-2 border-shade-0/20 border-t-shade-0 rounded-full animate-spin"></div>}
       <span>{label}</span>
     </button>
   );
@@ -159,13 +159,13 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
                 onClick={() => movePreset(-1)}
               />
             )}
-            <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
+            <div className="bg-shade-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-shade-200">
               {tabs.map(tab => (
                 <button
                   key={tab}
                   onClick={() => handleTab(tab)}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    activeTab === tab ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                    activeTab === tab ? 'bg-shade-0 text-shade-900 shadow-sm' : 'text-shade-500 hover:text-shade-800'
                   }`}
                 >
                   {tabLabel(tab)}
@@ -186,7 +186,7 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
       </div>
 
       {period.kind === 'range' && (
-        <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+        <div className="bg-shade-0 p-6 rounded-3xl shadow-sm border border-shade-100">
           {customMode === 'month' ? (
             <div className="flex flex-wrap items-end gap-6">
               <DateField label="Select Month" className="max-w-[320px]">
@@ -250,7 +250,7 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
           )}
 
           {isInvalidRange && customMode === 'range' && (
-            <p className="mt-4 text-sm font-medium text-red-600">The start date must be on or before the end date.</p>
+            <p className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">The start date must be on or before the end date.</p>
           )}
         </div>
       )}

@@ -32,7 +32,7 @@ describe('MeterReadingsTable', () => {
   it('lists estimates in grey as not used, and explains a reading with nothing before it', () => {
     expect(html).toContain('1,712.41');
     expect(html).toContain('Estimate, not used');
-    expect(html).toContain('text-slate-400');
+    expect(html).toContain('text-shade-400');
     expect(html).toContain('Meter exchange');
     expect(html).toContain('First reading of this meter');
   });

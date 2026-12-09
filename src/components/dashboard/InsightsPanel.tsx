@@ -68,8 +68,9 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
     body = <p className="text-slate-400">Analysis pending updated data points.</p>;
   }
 
+  // This card is dark in both themes. On a dark page the ring keeps it from merging into the background.
   return (
-    <div className="bg-slate-900 text-white p-8 rounded-3xl shadow-xl overflow-hidden relative">
+    <div className="bg-slate-900 text-white p-8 rounded-3xl shadow-xl overflow-hidden relative dark:ring-1 dark:ring-slate-800">
       <div className="absolute top-0 right-0 -mt-4 -mr-4 w-32 h-32 bg-pink-500 opacity-20 blur-3xl rounded-full"></div>
       <div className="relative z-10">
         <div className="flex items-center space-x-2 mb-4">
@@ -85,16 +86,16 @@ const AnalystCard: React.FC<{ state: InsightsState }> = ({ state }) => {
 };
 
 const ChecklistCard: React.FC<{ state: InsightsState }> = ({ state }) => (
-  <div className="bg-white p-8 rounded-3xl shadow-sm border border-slate-100">
-    <h2 className="text-xl font-bold text-slate-800 mb-6">Optimization Checklist</h2>
+  <div className="bg-shade-0 p-8 rounded-3xl shadow-sm border border-shade-100">
+    <h2 className="text-xl font-bold text-shade-800 mb-6">Optimization Checklist</h2>
     {state.loading ? (
       <div className="space-y-4 animate-pulse">
         {[1, 2, 3].map(i => (
           <div key={i} className="flex space-x-4">
-            <div className="w-10 h-10 bg-slate-100 rounded-full"></div>
+            <div className="w-10 h-10 bg-shade-100 rounded-full"></div>
             <div className="flex-1 space-y-2 py-1">
-              <div className="h-4 bg-slate-100 rounded w-3/4"></div>
-              <div className="h-3 bg-slate-50 rounded w-1/2"></div>
+              <div className="h-4 bg-shade-100 rounded w-3/4"></div>
+              <div className="h-3 bg-shade-50 rounded w-1/2"></div>
             </div>
           </div>
         ))}
@@ -102,14 +103,14 @@ const ChecklistCard: React.FC<{ state: InsightsState }> = ({ state }) => (
     ) : state.data?.recommendations.length ? (
       state.data.recommendations.map((tip, idx) => (
         <div key={idx} className="flex items-start space-x-4 mb-6 last:mb-0 group">
-          <div className="flex-shrink-0 w-10 h-10 bg-pink-50 rounded-full flex items-center justify-center text-pink-600 font-bold text-sm transition-colors group-hover:bg-pink-600 group-hover:text-white">
+          <div className="flex-shrink-0 w-10 h-10 bg-pink-50 dark:bg-pink-500/15 rounded-full flex items-center justify-center text-pink-600 dark:text-pink-400 font-bold text-sm transition-colors group-hover:bg-pink-600 group-hover:text-white">
             {idx + 1}
           </div>
-          <p className="text-slate-700 font-medium group-hover:text-pink-600 transition-colors pt-2">{tip}</p>
+          <p className="text-shade-700 font-medium group-hover:text-pink-600 dark:group-hover:text-pink-400 transition-colors pt-2">{tip}</p>
         </div>
       ))
     ) : (
-      <p className="text-slate-400 text-sm">Recommendations appear here once the analysis is ready.</p>
+      <p className="text-shade-400 text-sm">Recommendations appear here once the analysis is ready.</p>
     )}
   </div>
 );
