@@ -10,6 +10,8 @@ export interface Config {
   syncIntervalHours: number;
   /** Passphrase for encrypting API keys in the database, or null to store them as plain text. */
   encryptionKey: string | null;
+  /** Whether the login page offers the demo. */
+  demo: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -55,5 +57,6 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     password,
     syncIntervalHours: positiveNumber('SYNC_INTERVAL_HOURS', env.SYNC_INTERVAL_HOURS, 6, false),
     encryptionKey: encryptionKeyFrom(env),
+    demo: !/^(false|no|off|0)$/i.test(env.DEMO?.trim() ?? ''),
   };
 };

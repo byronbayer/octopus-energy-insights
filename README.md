@@ -214,6 +214,7 @@ These are environment variables. With Docker Compose, the password and encryptio
 | `DATA_DIR` | `./data` (`/data` in Docker) | Folder for the database, `octopus-insights.db`. Created if missing. |
 | `SYNC_INTERVAL_HOURS` | `6` | Hours between background syncs. |
 | `TZ` | system | Time zone, for example `Europe/London`. |
+| `DEMO` | on | The login page has a **Try the demo** button, which opens a made-up home with a year of electricity, gas and car charging, so people can look around without signing in. It never shows your data. Set `DEMO=false` to remove the button. |
 
 **Use a different port:** in `docker-compose.yml`, change the first number of `"8080:8080"`. For example, `"9000:8080"` serves the app at http://localhost:9000.
 
@@ -304,7 +305,7 @@ Requires Node.js 26 or later (the server uses the built-in `node:sqlite`) and [p
 
 ### Demo and screenshots
 
-`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. Open http://localhost:8090 and press **Sign in to the demo** on the login page (or sign in as `admin` with the password `demo`). Only the demo shows that button and those details: a real install never sends its password to the browser. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
+`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. Open http://localhost:8090 and sign in as `admin` with the password `demo`, or press **Try the demo**. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
 
 ### Build the image with checks
 
@@ -322,6 +323,7 @@ server/
   sync.ts       Downloads the account, readings and rates from Octopus, and car charging from myenergi
   energy.ts     Builds the dashboard data (priced slots, grouping, comparisons, charging sessions)
   combined.ts   Builds the "Both" view from energy.ts: each fuel's spend and kWh per calendar month
+  demo.ts       The demo: made-up data, and the separate app the login page's Try the demo opens
   store.ts      Typed database access; db.ts holds the schema, migrations and backup
   secrets.ts    Encryption of API keys in the database
   backup.ts     The backup command
@@ -386,7 +388,8 @@ Each download records how far it has got in the `sync_state` table, and the next
 
 ## Security notes
 
-- Everything under `/api` needs the sign-in cookie. Failed sign-ins are limited to 10 per 15 minutes per client address.
+- Everything under `/api` needs the sign-in cookie, apart from the demo. **Try the demo** gives anyone who can reach the login page a separate demo cookie. Requests with it go to a separate demo app with its own made-up data in memory (`server/demo.ts`), never to your database, and that app refuses changes to settings and syncing. The demo is built the first time someone opens it, and again each day. Set `DEMO=false` to turn it off.
+- Failed sign-ins are limited to 10 per 15 minutes per client address.
 - Your Octopus, Anthropic and myenergi API keys, and the secret that signs session cookies, are stored in the SQLite database in the data folder. With `ENCRYPTION_KEY` set they are encrypted with AES-256-GCM, using a key derived from it with scrypt, so a copy of the data folder or a backup alone doesn't reveal them. Without it they are **plain text**, and anyone who can read that folder can read the keys. Either way, keep `.env` private: it holds the encryption key. The keys are never sent to the browser; the settings screen only shows a masked hint such as `sk_live_…abcd`.
 - The server speaks plain HTTP. Keep it on your home network, or put it behind a reverse proxy that provides HTTPS (the session cookie is marked Secure when the proxy sends `X-Forwarded-Proto: https`). Don't expose port 8080 directly to the internet.
 - Behind a reverse proxy, all sign-in attempts appear to come from the proxy, so the sign-in limit is shared by everyone.

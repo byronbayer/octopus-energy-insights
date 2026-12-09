@@ -16,6 +16,8 @@ import PeriodSelector, { type Tab } from './PeriodSelector';
 
 interface DashboardPageProps {
   status: ServerStatus;
+  /** Looking at the demo, not this install's own data. */
+  inDemo?: boolean;
   onOpenSettings: () => void;
   onSignOut: () => void;
 }
@@ -39,7 +41,7 @@ const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
 /** "Both" always works a calendar month at a time, so it only offers periods made of whole months. */
 const BOTH_TABS: Tab[] = ['12m', 'month', 'range'];
 
-const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, onSignOut }) => {
+const DashboardPage: React.FC<DashboardPageProps> = ({ status, inDemo, onOpenSettings, onSignOut }) => {
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<PeriodSpec>({ kind: 'latest', timeframe: '24h' });
   const [view, setView] = useState<EnergyView>('electricity');
@@ -99,6 +101,15 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
       />
 
       <main className="max-w-7xl mx-auto px-6">
+        {inDemo && (
+          <Notice tone="info" title="You're looking at the demo">
+            <p>
+              Everything here is made up: a pretend home with a year of electricity, gas and car charging. None of
+              this install's data is shown, and its settings can't be changed. Sign out to leave the demo.
+            </p>
+          </Notice>
+        )}
+
         {sync.running && (
           <Notice tone="info" title="Syncing your data">
             <p>{sync.progress ?? 'Working...'}</p>

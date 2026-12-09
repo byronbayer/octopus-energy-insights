@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { EnergyType, GasUnit, OctopusAccount, PeriodSpec, PresetTimeFrame } from '../src/domain/types';
-import { createAuth, requireSession } from './auth';
+import { createAuth, DEMO_COOKIE, requireSession, SESSION_COOKIE } from './auth';
 import { getEnergyData, getHalfHourlyData, NoMeterPointsError, NotSyncedError } from './energy';
 import { analyzeConsumption, buildInsightPrompt, insightCacheKey } from './claude';
 import { getCombinedData } from './combined';
@@ -30,10 +31,15 @@ export interface AppDeps {
   /** Asks Claude for insights. Defaults to the real API call. */
   analyze?: typeof analyzeConsumption;
   /**
-   * Set by the demo only: the login page shows these sign-in details, as the demo's data is made up
-   * and anyone trying it needs them. A real install never sets this, so its password is never sent.
+   * The demo, offered from the login page. A request with a demo cookie and no real session is
+   * handed to this app instead, so it only ever sees the demo's own made-up data.
    */
-  demoSignIn?: { username: string; password: string };
+  demo?: () => Hono;
+  /**
+   * This app is the demo inside another. It has no sign-in of its own (the app around it checks the
+   * demo cookie), and refuses changes to settings and syncing.
+   */
+  isDemo?: true;
 }
 
 const ENERGY_TYPES: readonly string[] = ['electricity', 'gas'];
@@ -185,6 +191,8 @@ export const createApp = (deps: AppDeps): Hono => {
     secret: store.getSessionSecret(),
     now,
   });
+  // Signed with a different secret from the real session, so neither cookie passes for the other.
+  const demoAuth = createAuth({ username: 'demo', password: 'demo', secret: `${store.getSessionSecret()}:demo`, now, cookieName: DEMO_COOKIE });
   const clientIp = deps.getClientIp ?? defaultClientIp;
   const triggerSync =
     deps.triggerSync ??
@@ -242,9 +250,25 @@ export const createApp = (deps: AppDeps): Hono => {
 
   app.get('/api/health', c => c.json({ ok: true }));
 
-  app.get('/api/session', c =>
-    c.json({ authenticated: auth.isSignedIn(c), ...(deps.demoSignIn ? { demo: deps.demoSignIn } : {}) }),
-  );
+  /** In the demo: no real session, but a demo cookie. */
+  const inDemo = (c: Context): boolean => Boolean(deps.demo) && !auth.isSignedIn(c) && demoAuth.isSignedIn(c);
+
+  app.get('/api/session', c => {
+    const demo = inDemo(c);
+    return c.json({
+      authenticated: demo || auth.isSignedIn(c),
+      ...(deps.demo ? { demoAvailable: true } : {}),
+      ...(demo ? { inDemo: true } : {}),
+    });
+  });
+
+  // Anyone who can reach the login page may look at the demo: it holds only made-up data.
+  app.post('/api/demo', c => {
+    if (!deps.demo) return c.json({ error: 'The demo is turned off on this install.' }, 404);
+    if (getCookie(c, SESSION_COOKIE)) auth.endSession(c);
+    demoAuth.startSession(c);
+    return c.body(null, 204);
+  });
 
   app.post('/api/login', async c => {
     const client = clientIp(c);
@@ -259,22 +283,32 @@ export const createApp = (deps: AppDeps): Hono => {
       return c.json({ error: 'Wrong username or password.' }, 401);
     }
     auth.clearFailures(client);
+    // Signing in properly leaves the demo.
+    if (getCookie(c, DEMO_COOKIE)) demoAuth.endSession(c);
     auth.startSession(c);
     return c.body(null, 204);
   });
 
   app.post('/api/logout', c => {
     auth.endSession(c);
+    demoAuth.endSession(c);
     return c.body(null, 204);
   });
 
   // ---- Everything below needs a session ----
 
-  app.use('/api/*', requireSession(auth));
+  // A demo visitor's requests go to the demo app, which has only made-up data.
+  app.use('/api/*', async (c, next) => {
+    if (deps.demo && inDemo(c)) return deps.demo().fetch(c.req.raw);
+    await next();
+  });
+
+  if (!deps.isDemo) app.use('/api/*', requireSession(auth));
 
   app.get('/api/status', c => c.json(status()));
 
   app.put('/api/settings', async c => {
+    if (deps.isDemo) return c.json({ error: "The demo's settings can't be changed." }, 403);
     const body = await readJson(c);
     if (!body) return c.json({ error: 'The request body must be a JSON object.' }, 400);
 
@@ -335,6 +369,7 @@ export const createApp = (deps: AppDeps): Hono => {
   });
 
   app.post('/api/sync', c => {
+    if (deps.isDemo) return c.json({ error: "The demo's data is made up, so there is nothing to sync." }, 403);
     if (!store.getCredentials()) return c.json({ error: 'Add your Octopus API key in Settings first.' }, 400);
     if (getSyncProgress(store).running) return c.json({ error: 'A sync is already running.' }, 409);
     triggerSync();
