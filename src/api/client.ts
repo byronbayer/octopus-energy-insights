@@ -77,21 +77,21 @@ const request = async <T>(method: string, url: string, body?: unknown, signal?: 
   return (await response.json()) as T;
 };
 
-/** Sign-in details the login page shows. Only the demo sends them. */
-export interface DemoSignIn {
-  username: string;
-  password: string;
-}
-
 export interface Session {
   authenticated: boolean;
-  demo?: DemoSignIn;
+  /** The login page offers the demo. */
+  demoAvailable?: true;
+  /** Signed in to the demo, not to this install's own data. */
+  inDemo?: true;
 }
 
 export const getSession = (signal?: AbortSignal) => request<Session>('GET', '/api/session', undefined, signal);
 
 export const login = (username: string, password: string) =>
   request<void>('POST', '/api/login', { username, password });
+
+/** Opens the demo: a session that sees only made-up data. */
+export const startDemo = () => request<void>('POST', '/api/demo');
 
 export const logout = () => request<void>('POST', '/api/logout');
 

@@ -23,10 +23,11 @@ const App: React.FC = () => {
 
   /** Forgets everything fetched while signed in, then shows the login screen. */
   const showLogin = useCallback(() => {
-    // Keep the demo's sign-in details, so the login page can still show them.
-    const demo = queryClient.getQueryData<Session>(SESSION_KEY)?.demo;
-    queryClient.clear();
-    queryClient.setQueryData<Session>(SESSION_KEY, { authenticated: false, ...(demo ? { demo } : {}) });
+    // Everything but the session itself. Clearing that too would leave the page watching a query
+    // that is gone, so it would never see the change below and stay on the dashboard.
+    queryClient.removeQueries({ predicate: query => query.queryKey[0] !== SESSION_KEY[0] });
+    // Keep whether the demo is offered, so the login page still shows its button.
+    queryClient.setQueryData<Session>(SESSION_KEY, old => ({ authenticated: false, ...(old?.demoAvailable ? { demoAvailable: true } : {}) }));
     setShowSettings(false);
   }, [queryClient]);
 
@@ -55,9 +56,12 @@ const App: React.FC = () => {
   if (!authenticated) {
     return (
       <LoginView
-        demo={session.data?.demo}
-        onSignedIn={() => {
-          queryClient.setQueryData<Session>(SESSION_KEY, old => ({ ...old, authenticated: true }));
+        demoAvailable={session.data?.demoAvailable === true}
+        onSignedIn={inDemo => {
+          queryClient.setQueryData<Session>(SESSION_KEY, old => {
+            const { inDemo: _was, ...rest } = old ?? { authenticated: false };
+            return { ...rest, authenticated: true, ...(inDemo ? { inDemo: true as const } : {}) };
+          });
           queryClient.invalidateQueries({ queryKey: STATUS_KEY });
         }}
       />
@@ -89,7 +93,14 @@ const App: React.FC = () => {
     );
   }
 
-  return <DashboardPage status={status.data} onOpenSettings={() => setShowSettings(true)} onSignOut={signOut} />;
+  return (
+    <DashboardPage
+      status={status.data}
+      inDemo={session.data?.inDemo === true}
+      onOpenSettings={() => setShowSettings(true)}
+      onSignOut={signOut}
+    />
+  );
 };
 
 export default App;

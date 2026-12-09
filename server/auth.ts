@@ -3,6 +3,8 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 export const SESSION_COOKIE = 'oei_session';
+/** Lets a visitor into the demo. Separate from the real session, so one can never stand in for the other. */
+export const DEMO_COOKIE = 'oei_demo';
 export const SESSION_DAYS = 30;
 export const MAX_LOGIN_FAILURES = 10;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -15,6 +17,8 @@ export interface AuthOptions {
   /** Random per-install key that signs the session cookie. */
   secret: string;
   now?: () => number;
+  /** The cookie that holds the session. */
+  cookieName?: string;
 }
 
 const sha256 = (text: string): Buffer => createHash('sha256').update(text).digest();
@@ -29,7 +33,7 @@ const isHttps = (c: Context): boolean => {
   return new URL(c.req.url).protocol === 'https:';
 };
 
-export const createAuth = ({ username, password, secret, now = Date.now }: AuthOptions) => {
+export const createAuth = ({ username, password, secret, now = Date.now, cookieName = SESSION_COOKIE }: AuthOptions) => {
   // Part of what is signed, so changing the username or password signs everyone out.
   const credentialDigest = sha256(`${username}:${password}`).toString('hex');
 
@@ -68,11 +72,11 @@ export const createAuth = ({ username, password, secret, now = Date.now }: AuthO
       return userOk && passwordOk;
     },
 
-    isSignedIn: (c: Context): boolean => isValidToken(getCookie(c, SESSION_COOKIE)),
+    isSignedIn: (c: Context): boolean => isValidToken(getCookie(c, cookieName)),
 
     startSession: (c: Context): void => {
       const expires = now() + SESSION_DAYS * DAY_MS;
-      setCookie(c, SESSION_COOKIE, `${expires}.${sign(expires)}`, {
+      setCookie(c, cookieName, `${expires}.${sign(expires)}`, {
         httpOnly: true,
         sameSite: 'Strict',
         path: '/',
@@ -82,7 +86,7 @@ export const createAuth = ({ username, password, secret, now = Date.now }: AuthO
     },
 
     endSession: (c: Context): void => {
-      deleteCookie(c, SESSION_COOKIE, { path: '/', secure: isHttps(c) });
+      deleteCookie(c, cookieName, { path: '/', secure: isHttps(c) });
     },
 
     isLockedOut: (client: string): boolean => recentFailures(client).length >= MAX_LOGIN_FAILURES,

@@ -2,21 +2,21 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import type { DemoSignIn } from '../api/client';
 import LoginView from './LoginView';
 
-const render = (demo?: DemoSignIn) =>
+const render = (demoAvailable: boolean) =>
   renderToString(
-    createElement(QueryClientProvider, { client: new QueryClient() }, createElement(LoginView, { onSignedIn: () => {}, demo })),
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(LoginView, { onSignedIn: () => {}, demoAvailable }),
+    ),
   );
 
 describe('LoginView', () => {
-  it('offers a demo sign-in button, with the details, only when running as the demo', () => {
-    const demo = render({ username: 'admin', password: 'demo' });
-    expect(demo).toContain('Sign in to the demo');
-    expect(demo).toContain('>admin<');
-    expect(demo).toContain('>demo<');
-
-    expect(render()).not.toContain('Sign in to the demo');
+  it('offers the demo when the install does', () => {
+    expect(render(true)).toContain('Try the demo');
+    expect(render(true)).toContain("It shows none of this install&#x27;s data.");
+    expect(render(false)).not.toContain('Try the demo');
   });
 });

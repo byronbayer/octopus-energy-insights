@@ -80,13 +80,6 @@ describe('sign in', () => {
     expect(await (await app.request('/api/session')).json()).toEqual({ authenticated: false });
   });
 
-  it('sends sign-in details for the login page only when running as the demo', async () => {
-    const demo = createApp({ store: newStore(), username: 'admin', password: 'demo', demoSignIn: { username: 'admin', password: 'demo' } });
-    expect(await (await demo.request('/api/session')).json()).toEqual({
-      authenticated: false,
-      demo: { username: 'admin', password: 'demo' },
-    });
-  });
 
   it('rejects API calls without a session cookie', async () => {
     const { app } = harness();
@@ -666,5 +659,83 @@ describe('web app files', () => {
     const response = await get(app, '/api/nothing-here', cookie);
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: 'Not found' });
+  });
+});
+
+describe('the demo', () => {
+  const point = supplyPoint({ id: 'IMPORT', agreements: [agreement('E-1R-VAR-22-11-01-C', '2026-01-01T00:00:00Z')] });
+
+  /** A real install with its own account, and a small demo with a different one. */
+  const setup = (withDemo = true) => {
+    const demoStore = newStore();
+    demoStore.saveAccount({ ...accountOf(point), number: 'A-DEMO' }, 0);
+    demoStore.saveCredentials({ apiKey: 'sk_live_demo0000000000demo' });
+    const demoApp = createApp({ store: demoStore, username: '', password: '', isDemo: true });
+    const store = newStore();
+    store.saveCredentials({ apiKey: OCTOPUS_KEY });
+    store.saveAccount(accountOf(point), 0);
+    return createApp({ store, username: 'admin', password: PASSWORD, ...(withDemo ? { demo: () => demoApp } : {}) });
+  };
+  const enterDemo = async (app: Hono): Promise<{ Cookie: string }> => {
+    const response = await app.request('/api/demo', { method: 'POST' });
+    expect(response.status).toBe(204);
+    const cookie = response.headers.get('set-cookie')!.split(';')[0];
+    expect(cookie).toMatch(/^oei_demo=/);
+    return { Cookie: cookie };
+  };
+
+  it('is offered on the login page unless it is turned off', async () => {
+    expect(await (await setup().request('/api/session')).json()).toEqual({ authenticated: false, demoAvailable: true });
+    expect(await (await setup(false).request('/api/session')).json()).toEqual({ authenticated: false });
+    expect((await setup(false).request('/api/demo', { method: 'POST' })).status).toBe(404);
+  });
+
+  it("lets anyone in, but only to the demo's own data", async () => {
+    const app = setup();
+    const cookie = await enterDemo(app);
+
+    expect(await (await get(app, '/api/session', cookie)).json()).toEqual({ authenticated: true, demoAvailable: true, inDemo: true });
+    expect(((await (await get(app, '/api/account', cookie)).json()) as { number: string }).number).toBe('A-DEMO');
+    expect(((await (await get(app, '/api/status', cookie)).json()) as { apiKeyHint: string }).apiKeyHint).not.toContain('wxyz');
+  });
+
+  it("refuses changes to the demo's settings, and syncing", async () => {
+    const app = setup();
+    const cookie = await enterDemo(app);
+
+    const settings = await app.request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ octopusApiKey: 'sk_live_other' }),
+      headers: { 'Content-Type': 'application/json', ...cookie },
+    });
+    expect(settings.status).toBe(403);
+    expect((await app.request('/api/sync', { method: 'POST', headers: cookie })).status).toBe(403);
+  });
+
+  it('does not let a demo cookie in when the demo is turned off', async () => {
+    const cookie = await enterDemo(setup());
+    expect((await get(setup(false), '/api/account', cookie)).status).toBe(401);
+  });
+
+  it('leaves the demo when you sign in properly, and leaves a real session when you open the demo', async () => {
+    const app = setup();
+    const demoCookie = await enterDemo(app);
+
+    const signedIn = await post(app, '/api/login', { username: 'admin', password: PASSWORD }, demoCookie);
+    expect(signedIn.status).toBe(204);
+    const cookies = signedIn.headers.getSetCookie();
+    expect(cookies.some(c => c.startsWith('oei_demo=;'))).toBe(true);
+    const realCookie = { Cookie: cookies.find(c => c.startsWith('oei_session='))!.split(';')[0] };
+    expect(((await (await get(app, '/api/account', realCookie)).json()) as { number: string }).number).toBe('A-TEST');
+
+    const backToDemo = await app.request('/api/demo', { method: 'POST', headers: realCookie });
+    expect(backToDemo.headers.getSetCookie().some(c => c.startsWith('oei_session=;'))).toBe(true);
+  });
+
+  it('signs out of the demo', async () => {
+    const app = setup();
+    const cookie = await enterDemo(app);
+    const out = await app.request('/api/logout', { method: 'POST', headers: cookie });
+    expect(out.headers.getSetCookie().some(c => c.startsWith('oei_demo=;'))).toBe(true);
   });
 });

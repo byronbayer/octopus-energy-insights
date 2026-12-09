@@ -3,6 +3,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app';
 import { ConfigError, loadConfig, type Config } from './config';
 import { openDb } from './db';
+import { lazyDemoApp } from './demo';
 import { createStore } from './store';
 import { startScheduler } from './sync';
 
@@ -31,6 +32,7 @@ const app = createApp({
   password: config.password,
   clientDir: path.resolve('dist/client'),
   nextRunAt: scheduler.nextRunAt,
+  demo: config.demo ? lazyDemoApp() : undefined,
 });
 
 const server = serve({ fetch: app.fetch, port: config.port }, info => {
