@@ -273,6 +273,16 @@ const readingsView = (
   };
 };
 
+/**
+ * When the newest data of these points ends (ms): the end of the newest half-hourly reading, or the
+ * newest actual gas meter reading, whichever is later. Null when there is neither.
+ */
+export const newestDataEnd = (store: Store, points: SupplyPoint[]): number | null => {
+  const ends = [store.newestReadingEnd(points.map(p => p.id)), newestMeterRead(store, points)];
+  const known = ends.filter((t): t is number => t !== null);
+  return known.length ? Math.max(...known) : null;
+};
+
 const shortDate = (ms: number): string =>
   new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -300,9 +310,7 @@ const loadWindow = (store: Store, type: EnergyType, period: PeriodSpec, gasUnit:
   let from: number;
   let to: number;
   if (period.kind === 'latest') {
-    const ends = [store.newestReadingEnd(candidates.map(p => p.id)), newestMeterRead(store, candidates)];
-    const known = ends.filter((t): t is number => t !== null);
-    const newest = known.length ? Math.max(...known) : null;
+    const newest = newestDataEnd(store, candidates);
     const hours = PRESET_HOURS[period.timeframe] * HOUR_MS;
     if (newest === null) return { points: candidates, slots: [], range: null, warnings, from: 0, to: hours, measured: 0 };
     to = newest - (period.offset ?? 0) * hours;

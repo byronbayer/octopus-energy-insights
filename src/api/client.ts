@@ -1,4 +1,12 @@
-import type { EnergyData, EnergyInsight, EnergyType, GasUnit, OctopusAccount, PeriodSpec } from '../domain/types';
+import type {
+  CombinedData,
+  EnergyData,
+  EnergyInsight,
+  EnergyType,
+  GasUnit,
+  OctopusAccount,
+  PeriodSpec,
+} from '../domain/types';
 
 export interface SyncStatus {
   running: boolean;
@@ -86,8 +94,8 @@ export const startSync = () => request<{ started: boolean }>('POST', '/api/sync'
 export const getAccount = (signal?: AbortSignal) =>
   request<OctopusAccount>('GET', '/api/account', undefined, signal);
 
-export const getEnergy = (type: EnergyType, period: PeriodSpec, gasUnit: GasUnit, signal?: AbortSignal) => {
-  const params = new URLSearchParams({ type, gasUnit });
+/** Adds a period to query parameters: a preset (and how many windows back), or from and to. */
+const withPeriod = (params: URLSearchParams, period: PeriodSpec): URLSearchParams => {
   if (period.kind === 'latest') {
     params.set('period', period.timeframe);
     if (period.offset) params.set('offset', String(period.offset));
@@ -95,8 +103,15 @@ export const getEnergy = (type: EnergyType, period: PeriodSpec, gasUnit: GasUnit
     params.set('from', period.from);
     params.set('to', period.to);
   }
-  return request<EnergyData>('GET', `/api/energy?${params}`, undefined, signal);
+  return params;
 };
+
+export const getEnergy = (type: EnergyType, period: PeriodSpec, gasUnit: GasUnit, signal?: AbortSignal) =>
+  request<EnergyData>('GET', `/api/energy?${withPeriod(new URLSearchParams({ type, gasUnit }), period)}`, undefined, signal);
+
+/** Gas and electricity a month at a time. A preset period means the latest 12 calendar months. */
+export const getCombined = (period: PeriodSpec, gasUnit: GasUnit, signal?: AbortSignal) =>
+  request<CombinedData>('GET', `/api/combined?${withPeriod(new URLSearchParams({ gasUnit }), period)}`, undefined, signal);
 
 export const getInsights = (
   type: EnergyType,

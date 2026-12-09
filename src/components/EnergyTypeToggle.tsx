@@ -1,9 +1,12 @@
 import React from 'react';
 import type { EnergyType, GasUnit } from '../domain/types';
 
+/** One fuel, or both side by side a month at a time. */
+export type EnergyView = EnergyType | 'both';
+
 interface EnergyTypeToggleProps {
-  energyType: EnergyType;
-  onEnergyTypeChange: (type: EnergyType) => void;
+  energyType: EnergyView;
+  onEnergyTypeChange: (type: EnergyView) => void;
   gasUnit: GasUnit;
   onGasUnitChange: (unit: GasUnit) => void;
   /**
@@ -37,6 +40,15 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
         }`}
       >
         Gas
+      </button>
+      <button
+        onClick={() => onEnergyTypeChange('both')}
+        className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+          energyType === 'both' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+        }`}
+        title="Gas and electricity together, a month at a time"
+      >
+        Both
       </button>
     </div>
 

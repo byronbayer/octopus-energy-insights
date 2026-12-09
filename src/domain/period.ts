@@ -1,4 +1,4 @@
-import type { PresetTimeFrame, Reading, TimeRange } from './types';
+import type { PeriodSpec, PresetTimeFrame, Reading, TimeRange } from './types';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -97,3 +97,11 @@ export const readingsSpan = (readings: Reading[]): TimeRange | null => {
   }
   return { from: new Date(min).toISOString(), to: new Date(max).toISOString() };
 };
+
+/**
+ * The period the combined gas-and-electricity view shows. It works a calendar month at a time, so a
+ * preset shorter than 12 months becomes the latest 12 months; 12 months (stepped back or not), a
+ * month and a range stay as they are.
+ */
+export const combinedPeriod = (period: PeriodSpec): PeriodSpec =>
+  period.kind === 'latest' && period.timeframe !== '12m' ? { kind: 'latest', timeframe: '12m' } : period;

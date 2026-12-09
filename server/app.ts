@@ -8,6 +8,7 @@ import type { EnergyType, GasUnit, OctopusAccount, PeriodSpec, PresetTimeFrame }
 import { createAuth, requireSession } from './auth';
 import { getEnergyData, getHalfHourlyData, NoMeterPointsError, NotSyncedError } from './energy';
 import { analyzeConsumption, buildInsightPrompt, insightCacheKey } from './claude';
+import { getCombinedData } from './combined';
 import { createMyEnergiClient, MyEnergiAuthError } from './myenergi';
 import { fetchAccount } from './octopus';
 import type { MyEnergiCredentials, Store } from './store';
@@ -67,21 +68,27 @@ const parseOffset = (value: unknown): number | null => {
 const presetPeriod = (timeframe: PresetTimeFrame, offset: number): PeriodSpec =>
   offset > 0 ? { kind: 'latest', timeframe, offset } : { kind: 'latest', timeframe };
 
-/** Reads the query string of /api/energy: a preset `period` (with an optional `offset`), or `from` and `to`. */
+/** Reads the period from a query string: a preset `period` (with an optional `offset`), or `from` and `to`. */
+const parsePeriodQuery = (query: Record<string, string | undefined>): { period: PeriodSpec } | { error: string } => {
+  if (query.period !== undefined) {
+    if (!PRESETS.includes(query.period)) return { error: 'period must be "24h", "7d", "30d", "90d" or "12m".' };
+    const offset = parseOffset(query.offset);
+    if (offset === null) return { error: `offset must be a whole number from 0 to ${MAX_OFFSET}.` };
+    return { period: presetPeriod(query.period as PresetTimeFrame, offset) };
+  }
+  const period = parsePeriodSpec({ kind: 'range', from: query.from, to: query.to });
+  if (!period) return { error: 'Give either period, or both from and to as ISO dates with from before to.' };
+  return { period };
+};
+
+/** Reads the query string of /api/energy: `type`, `gasUnit` and the period. */
 const parseEnergyQuery = (
   query: Record<string, string | undefined>,
 ): { type: EnergyType; gasUnit: GasUnit; period: PeriodSpec } | { error: string } => {
   const base = parseTypeAndUnit(query.type, query.gasUnit);
   if ('error' in base) return base;
-  if (query.period !== undefined) {
-    if (!PRESETS.includes(query.period)) return { error: 'period must be "24h", "7d", "30d", "90d" or "12m".' };
-    const offset = parseOffset(query.offset);
-    if (offset === null) return { error: `offset must be a whole number from 0 to ${MAX_OFFSET}.` };
-    return { ...base, period: presetPeriod(query.period as PresetTimeFrame, offset) };
-  }
-  const period = parsePeriodSpec({ kind: 'range', from: query.from, to: query.to });
-  if (!period) return { error: 'Give either period, or both from and to as ISO dates with from before to.' };
-  return { ...base, period };
+  const period = parsePeriodQuery(query);
+  return 'error' in period ? period : { ...base, ...period };
 };
 
 /** The same shape as `PeriodSpec`, checked at runtime because it arrives in a request body. */
@@ -349,6 +356,18 @@ export const createApp = (deps: AppDeps): Hono => {
     if ('error' in view) return c.json({ error: view.error }, 400);
 
     const result = loadEnergy(c, () => getEnergyData(store, view.type, view.period, view.gasUnit));
+    return result instanceof Response ? result : c.json(result);
+  });
+
+  // Gas and electricity a month at a time. A preset is taken as the latest 12 calendar months.
+  app.get('/api/combined', c => {
+    const query = c.req.query();
+    const unit = parseTypeAndUnit('gas', query.gasUnit);
+    if ('error' in unit) return c.json({ error: unit.error }, 400);
+    const view = parsePeriodQuery(query);
+    if ('error' in view) return c.json({ error: view.error }, 400);
+
+    const result = loadEnergy(c, () => getCombinedData(store, view.period, unit.gasUnit));
     return result instanceof Response ? result : c.json(result);
   });
 

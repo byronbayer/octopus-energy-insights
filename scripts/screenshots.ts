@@ -102,6 +102,11 @@ const main = async () => {
     await settle(page);
     await shot(page.getByRole('heading', { name: 'Consumption Profile' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]'), 'week-chart.png');
 
+    await page.getByRole('button', { name: 'Both', exact: true }).click();
+    await page.getByRole('heading', { name: 'Monthly Spend' }).waitFor();
+    await settle(page);
+    await shot(page.getByRole('heading', { name: 'Monthly Spend' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]'), 'both.png');
+
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByText('Car charging').first().waitFor();
     await page.waitForTimeout(300);

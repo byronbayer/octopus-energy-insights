@@ -20,7 +20,7 @@ const DELTA_COLORS: Record<Change['direction'], string> = {
 
 const HALF_HOURS_PER_DAY = 48;
 
-const StatCard: React.FC<{
+export const StatCard: React.FC<{
   icon: React.ReactNode;
   iconClass: string;
   label: string;

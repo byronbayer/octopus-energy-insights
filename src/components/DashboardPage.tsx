@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, startSync, type ServerStatus } from '../api/client';
+import { combinedPeriod } from '../domain/period';
 import { splitProperties } from '../domain/portfolio';
 import type { EnergyType, GasUnit, PeriodSpec } from '../domain/types';
-import { STATUS_KEY, energyQueryKey, useAccount, useEnergyData, useInsights } from '../hooks/queries';
+import { STATUS_KEY, energyQueryKey, useAccount, useCombinedData, useEnergyData, useInsights } from '../hooks/queries';
 import { useStoredState } from '../hooks/useStoredState';
-import { describePeriod } from '../ui/format';
+import { describeMonths, describePeriod } from '../ui/format';
+import CombinedDashboard from './dashboard/CombinedDashboard';
 import Dashboard from './dashboard/Dashboard';
-import EnergyTypeToggle from './EnergyTypeToggle';
+import EnergyTypeToggle, { type EnergyView } from './EnergyTypeToggle';
 import NavBar from './NavBar';
 import Notice from './Notice';
-import PeriodSelector from './PeriodSelector';
+import PeriodSelector, { type Tab } from './PeriodSelector';
 
 interface DashboardPageProps {
   status: ServerStatus;
@@ -34,10 +36,16 @@ const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
   </button>
 );
 
+/** "Both" always works a calendar month at a time, so it only offers periods made of whole months. */
+const BOTH_TABS: Tab[] = ['12m', 'month', 'range'];
+
 const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, onSignOut }) => {
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<PeriodSpec>({ kind: 'latest', timeframe: '24h' });
-  const [energyType, setEnergyType] = useState<EnergyType>('electricity');
+  const [view, setView] = useState<EnergyView>('electricity');
+  const both = view === 'both';
+  // The single-fuel queries keep a fuel to key on while "Both" is showing; they don't run then.
+  const energyType: EnergyType = both ? 'electricity' : view;
   const [gasUnit, setGasUnit] = useStoredState<GasUnit>('octopus_insights_gas_unit', 'm3');
   const [compareTo, setCompareTo] = useStoredState<'previous' | 'lastYear'>('octopus_insights_compare_to', 'previous');
 
@@ -55,9 +63,13 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
   const account = accountQuery.data;
   // The server answers 409 until the first sync has stored the account.
   const accountNotSynced = accountQuery.error instanceof ApiError && accountQuery.error.status === 409;
-  const energyQuery = useEnergyData(account?.number, syncedAt, energyType, period, gasUnit);
-  const energy = energyQuery.data;
-  const periodLabel = describePeriod(period, energy?.range ?? null);
+  const energyQuery = useEnergyData(account?.number, syncedAt, energyType, period, gasUnit, !both);
+  // A disabled query still hands back what it cached, which mustn't show (or feed insights) under "Both".
+  const energy = both ? undefined : energyQuery.data;
+  const shownPeriod = both ? combinedPeriod(period) : period;
+  const combinedQuery = useCombinedData(account?.number, syncedAt, shownPeriod, gasUnit, both);
+  const combined = both ? combinedQuery.data : undefined;
+  const periodLabel = both ? describeMonths(shownPeriod, combined?.range ?? null) : describePeriod(period, energy?.range ?? null);
   const energyKey = energyQueryKey(account?.number, syncedAt, energyType, period, gasUnit);
   const insightsQuery = useInsights(
     status.claudeConfigured,
@@ -125,9 +137,10 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
         {account && (
           <>
             <PeriodSelector
-              period={period}
+              period={shownPeriod}
               onChange={setPeriod}
-              busy={energyQuery.isFetching}
+              busy={both ? combinedQuery.isFetching : energyQuery.isFetching}
+              tabs={both ? BOTH_TABS : undefined}
               heading={
                 <>
                   <h2 className="text-3xl font-bold text-slate-900">Your Energy</h2>
@@ -138,8 +151,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               }
               controls={
                 <EnergyTypeToggle
-                  energyType={energyType}
-                  onEnergyTypeChange={setEnergyType}
+                  energyType={view}
+                  onEnergyTypeChange={setView}
                   gasUnit={gasUnit}
                   onGasUnitChange={setGasUnit}
                   askGasUnit={Boolean(energy?.gasUnitUnknown)}
@@ -147,7 +160,42 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               }
             />
 
-            {energyQuery.isError && (
+            {both && (
+              <>
+                {combinedQuery.isError && (
+                  <Notice tone="error" title="Couldn't load your usage">
+                    <p>{combinedQuery.error.message}</p>
+                    <RetryButton onClick={() => combinedQuery.refetch()} />
+                  </Notice>
+                )}
+
+                {combined?.gasFromMeterReads && (
+                  <Notice tone="info" title="Gas worked out from meter readings">
+                    <p>
+                      Your gas meter doesn't send half-hourly readings, so the gas figures use the meter readings
+                      Octopus holds. Each gap's usage is shared evenly over its days, so a month that falls between two
+                      readings gets its share of that gap.
+                    </p>
+                  </Notice>
+                )}
+
+                {combined && combined.warnings.length > 0 && (
+                  <Notice tone="warning" title="Some data is missing">
+                    {combined.warnings.map(w => (
+                      <p key={w}>{w}</p>
+                    ))}
+                  </Notice>
+                )}
+
+                {combinedQuery.isPending && !combinedQuery.isError ? (
+                  <Spinner>Loading readings and tariffs...</Spinner>
+                ) : (
+                  combined && <CombinedDashboard data={combined} periodLabel={periodLabel} />
+                )}
+              </>
+            )}
+
+            {!both && energyQuery.isError && (
               <Notice tone="error" title="Couldn't load your usage">
                 <p>{energyQuery.error.message}</p>
                 <RetryButton onClick={() => energyQuery.refetch()} />
@@ -173,7 +221,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({ status, onOpenSettings, o
               </Notice>
             )}
 
-            {energyQuery.isPending && !energyQuery.isError ? (
+            {both ? null : energyQuery.isPending && !energyQuery.isError ? (
               <Spinner>Loading readings and tariffs...</Spinner>
             ) : energy && energy.slots.length === 0 && downloading ? (
               <Spinner>Downloading your history…</Spinner>

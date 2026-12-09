@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  combinedPeriod,
   dayRange,
   latestWindow,
   monthBounds,
@@ -115,5 +116,19 @@ describe('shiftDayRange', () => {
 
   it('refuses a forward move that would start in the future', () => {
     expect(shiftDayRange(new Date(2026, 11, 1), new Date(2026, 11, 1), 1, now)).toBeNull();
+  });
+});
+
+describe('combinedPeriod', () => {
+  it('turns a shorter preset into the latest 12 months', () => {
+    expect(combinedPeriod({ kind: 'latest', timeframe: '24h', offset: 3 })).toEqual({ kind: 'latest', timeframe: '12m' });
+    expect(combinedPeriod({ kind: 'latest', timeframe: '90d' })).toEqual({ kind: 'latest', timeframe: '12m' });
+  });
+
+  it('keeps 12 months, stepped back or not, and a range as they are', () => {
+    const back = { kind: 'latest', timeframe: '12m', offset: 1 } as const;
+    const range = { kind: 'range', from: '2026-01-01T00:00:00Z', to: '2026-02-01T00:00:00Z' } as const;
+    expect(combinedPeriod(back)).toBe(back);
+    expect(combinedPeriod(range)).toBe(range);
   });
 });

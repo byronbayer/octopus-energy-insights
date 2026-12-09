@@ -32,6 +32,17 @@ export const describePeriod = (period: PeriodSpec, dataRange: TimeRange | null):
   return dataRange ? `${label} (${shortDateTime(dataRange.from)} to ${shortDateTime(dataRange.to)})` : label;
 };
 
+/**
+ * The months the combined view shows: "Latest 12 months (Jan 2026 to Dec 2026)", "November 2026" or
+ * "1 Nov 2026 to 30 Nov 2026". A whole-month window's end is midnight starting the next month, so the
+ * times describePeriod would add only confuse.
+ */
+export const describeMonths = (period: PeriodSpec, range: TimeRange | null): string => {
+  if (period.kind === 'range' || !range) return describePeriod(period, null);
+  const month = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return `${describePeriod(period, null)} (${month(Date.parse(range.from))} to ${month(Date.parse(range.to) - 1)})`;
+};
+
 /** "1 Nov – 30 Nov 2026", with both years when the range crosses a year end. */
 export const shortRange = (range: TimeRange): string => {
   const from = new Date(range.from);
