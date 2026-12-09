@@ -3,10 +3,16 @@
 A self-hosted dashboard for Octopus Energy smart meter data. A small server downloads your half-hourly usage, unit rates and standing charges into a SQLite database on a schedule, and serves a password-protected web app that shows usage and cost for electricity and gas. It runs as one Docker container on a computer at home.
 
 - Usage, cost and unit rates by half hour, hour, day, week or month, compared with the previous period or the same period last year.
+- Gas and electricity side by side, a month at a time.
 - Optional AI insights and recommendations from Claude.
 - Optional car charging from a myenergi zappi, including Intelligent Drive Pack pricing.
 
 ![The dashboard: usage, spend and car charging tiles above a chart of daily usage, with the car's charging stacked on the rest of the house](docs/screenshots/dashboard.png)
+
+<p>
+  <img src="docs/screenshots/gas.png" alt="The gas dashboard: usage, spend and unit rate tiles above a chart of daily gas usage, higher on cold days" width="49%">
+  <img src="docs/screenshots/both.png" alt="Both: total, electricity and gas spend tiles above a chart of each month's electricity and gas spend, stacked" width="49%">
+</p>
 
 All screenshots use the demo's made-up data (`pnpm demo`; see [Develop](#develop)).
 
@@ -249,8 +255,6 @@ API keys aren't environment variables. You enter them in the app, which stores t
 - **Both** shows gas and electricity together, a calendar month at a time (in UK time). Each fuel is priced exactly as on its own dashboard, standing charges included, then its spend and kWh are added up for each month, so a month's figures there match that month viewed on the fuel's own dashboard. Gas from meter readings counts each month's share of the gaps between readings, as in the totals above. Because it works in whole months, it offers only **12M**, **Month** and **Range**. **12M** is the 12 calendar months up to and including the month of the newest reading of either fuel, so both fuels share the same months even when one of them stops earlier; the arrows step back 12 months at a time. A month in progress shows its days so far.
   - **The totals** are the spend of both fuels and the kWh of both, each fuel's spend and its share, and a monthly average: the spend divided by the months that have readings of either fuel.
   - **The chart** stacks each month's electricity and gas spend. **The table** lists each month's kWh and spend for each fuel and the month's total, with a dash for a fuel that has no readings that month.
-
-![Both: each month's electricity and gas spend stacked in one bar, over 12 months](docs/screenshots/both.png)
 
 ![The Daily Totals table: usage, car charging, average unit rate and cost per day, a week per page](docs/screenshots/readings.png)
 
