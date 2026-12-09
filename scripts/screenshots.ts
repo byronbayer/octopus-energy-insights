@@ -49,11 +49,38 @@ const shot = async (target: Page | Locator, name: string, height?: number, margi
   console.log(`Wrote ${path.relative(process.cwd(), file)}`);
 };
 
-/** Waits for the charts to draw and finish animating. */
+/**
+ * Waits for the charts to draw and finish animating. A fixed wait sometimes caught a chart before its
+ * bars had grown, so this waits until something is drawn and every bar, line and clip rectangle (which
+ * Recharts widens to reveal lines and areas) has kept the same shape for STILL_FOR_MS.
+ */
+const STILL_FOR_MS = 600;
 const settle = async (page: Page) => {
   await page.locator('svg.recharts-surface').first().waitFor();
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(1500);
+  // Forget the last wait's charts, so an unchanged chart still has to stay still for the full time.
+  await page.evaluate(() => delete (window as unknown as { chartSignature?: string }).chartSignature);
+  await page.waitForFunction(
+    stillForMs => {
+      const shapes = [...document.querySelectorAll('svg.recharts-surface :is(.recharts-bar-rectangle path, .recharts-curve, clipPath rect)')];
+      const signature = shapes
+        .map(shape => shape.getAttribute('d') ?? `${shape.getAttribute('width')}x${shape.getAttribute('height')}`)
+        .join('|');
+      // Bars start with no height, so a chart only counts as drawn once a bar has grown, or it has a line.
+      const drawn = shapes.some(shape =>
+        shape.matches('.recharts-curve') || (shape.matches('.recharts-bar-rectangle path') && (shape as SVGGraphicsElement).getBBox().height > 0),
+      );
+      const seen = window as unknown as { chartSignature?: string; chartStillSince?: number };
+      if (signature !== seen.chartSignature) {
+        seen.chartSignature = signature;
+        seen.chartStillSince = performance.now();
+        return false;
+      }
+      return drawn && performance.now() - seen.chartStillSince! >= stillForMs;
+    },
+    STILL_FOR_MS,
+    { polling: 100, timeout: 20_000 },
+  );
 };
 
 /** Screenshots the page from the top down to the bottom of the chart card under `heading`. */
