@@ -29,6 +29,11 @@ export interface AppDeps {
   now?: () => number;
   /** Asks Claude for insights. Defaults to the real API call. */
   analyze?: typeof analyzeConsumption;
+  /**
+   * Set by the demo only: the login page shows these sign-in details, as the demo's data is made up
+   * and anyone trying it needs them. A real install never sets this, so its password is never sent.
+   */
+  demoSignIn?: { username: string; password: string };
 }
 
 const ENERGY_TYPES: readonly string[] = ['electricity', 'gas'];
@@ -237,7 +242,9 @@ export const createApp = (deps: AppDeps): Hono => {
 
   app.get('/api/health', c => c.json({ ok: true }));
 
-  app.get('/api/session', c => c.json({ authenticated: auth.isSignedIn(c) }));
+  app.get('/api/session', c =>
+    c.json({ authenticated: auth.isSignedIn(c), ...(deps.demoSignIn ? { demo: deps.demoSignIn } : {}) }),
+  );
 
   app.post('/api/login', async c => {
     const client = clientIp(c);

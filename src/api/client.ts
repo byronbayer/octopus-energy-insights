@@ -77,8 +77,18 @@ const request = async <T>(method: string, url: string, body?: unknown, signal?: 
   return (await response.json()) as T;
 };
 
-export const getSession = (signal?: AbortSignal) =>
-  request<{ authenticated: boolean }>('GET', '/api/session', undefined, signal);
+/** Sign-in details the login page shows. Only the demo sends them. */
+export interface DemoSignIn {
+  username: string;
+  password: string;
+}
+
+export interface Session {
+  authenticated: boolean;
+  demo?: DemoSignIn;
+}
+
+export const getSession = (signal?: AbortSignal) => request<Session>('GET', '/api/session', undefined, signal);
 
 export const login = (username: string, password: string) =>
   request<void>('POST', '/api/login', { username, password });

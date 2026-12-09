@@ -141,6 +141,8 @@ export const seedDemo = (store: Store, end: number): void => {
   }
   store.saveReadings(electricity.id, 'DEMO-E1', 'electricity', power, `readings:${electricity.id}:DEMO-E1`);
   store.saveReadings(gas.id, 'DEMO-G1', 'gas', heat, `readings:${gas.id}:DEMO-G1`);
+  // A sync learns this from Octopus (the meter's mechanism). Without it the app would ask which unit the meter uses.
+  store.saveGasMeterUnits({ 'DEMO-G1': 'm3' });
 
   const rate = (value: number, from: number, to: number | null) => ({ value, validFrom: iso(from), validTo: to === null ? null : iso(to) });
   const priceChange = end - 120 * DAY;
@@ -170,6 +172,7 @@ export const startDemo = (port: number): Promise<ServerType> => {
     clientDir: path.resolve('dist/client'),
     triggerSync: () => {},
     analyze: async () => exampleInsight,
+    demoSignIn: { username: DEMO_USERNAME, password: DEMO_PASSWORD },
   });
   return new Promise(resolve => {
     const server = serve({ fetch: app.fetch, port }, () => resolve(server));
