@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { logout, setSignedOutHandler } from './api/client';
+import { logout, setSignedOutHandler, type Session } from './api/client';
 import DashboardPage from './components/DashboardPage';
 import LoginView from './components/LoginView';
 import Notice from './components/Notice';
@@ -23,8 +23,10 @@ const App: React.FC = () => {
 
   /** Forgets everything fetched while signed in, then shows the login screen. */
   const showLogin = useCallback(() => {
+    // Keep the demo's sign-in details, so the login page can still show them.
+    const demo = queryClient.getQueryData<Session>(SESSION_KEY)?.demo;
     queryClient.clear();
-    queryClient.setQueryData(SESSION_KEY, { authenticated: false });
+    queryClient.setQueryData<Session>(SESSION_KEY, { authenticated: false, ...(demo ? { demo } : {}) });
     setShowSettings(false);
   }, [queryClient]);
 
@@ -53,8 +55,9 @@ const App: React.FC = () => {
   if (!authenticated) {
     return (
       <LoginView
+        demo={session.data?.demo}
         onSignedIn={() => {
-          queryClient.setQueryData(SESSION_KEY, { authenticated: true });
+          queryClient.setQueryData<Session>(SESSION_KEY, old => ({ ...old, authenticated: true }));
           queryClient.invalidateQueries({ queryKey: STATUS_KEY });
         }}
       />

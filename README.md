@@ -304,7 +304,7 @@ Requires Node.js 26 or later (the server uses the built-in `node:sqlite`) and [p
 
 ### Demo and screenshots
 
-`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
+`pnpm demo` runs the app on an in-memory database filled with a year of invented usage, gas and car charging, for a made-up account at a made-up address. It never contacts Octopus, myenergi or Anthropic: syncing does nothing, and AI insights return a fixed example. Open http://localhost:8090 and press **Sign in to the demo** on the login page (or sign in as `admin` with the password `demo`). Only the demo shows that button and those details: a real install never sends its password to the browser. It is a way to try the app without an Octopus account, and it is where the README screenshots come from, so they never show anyone's real data. After changing the UI, run `pnpm build` and `pnpm screenshots` to update them.
 
 ### Build the image with checks
 

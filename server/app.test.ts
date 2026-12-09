@@ -80,6 +80,14 @@ describe('sign in', () => {
     expect(await (await app.request('/api/session')).json()).toEqual({ authenticated: false });
   });
 
+  it('sends sign-in details for the login page only when running as the demo', async () => {
+    const demo = createApp({ store: newStore(), username: 'admin', password: 'demo', demoSignIn: { username: 'admin', password: 'demo' } });
+    expect(await (await demo.request('/api/session')).json()).toEqual({
+      authenticated: false,
+      demo: { username: 'admin', password: 'demo' },
+    });
+  });
+
   it('rejects API calls without a session cookie', async () => {
     const { app } = harness();
     for (const [method, url] of [
