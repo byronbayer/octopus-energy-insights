@@ -146,8 +146,8 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
     <div className="flex flex-col gap-6 mb-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>{heading}</div>
-        {/* The period tabs always sit under the controls, so they stay in the same place whichever fuel is shown. */}
-        <div className="flex flex-col items-start gap-3">
+        {/* The period tabs always sit under the controls. Both rows line up on the right, the page edge they sit against, so the buttons and arrows stay put when the rows change width (Both has fewer tabs). */}
+        <div className="flex flex-col items-start md:items-end gap-3">
           {controls}
           <div className="flex items-center gap-3">
             {period.kind === 'latest' && (
