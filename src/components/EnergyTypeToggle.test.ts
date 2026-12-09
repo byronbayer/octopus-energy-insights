@@ -22,7 +22,7 @@ describe('EnergyTypeToggle', () => {
 
   it('offers a Both button, and marks it when both fuels are showing', () => {
     expect(render(false)).toContain('>Both<');
-    expect(render(false, 'both')).toContain('bg-slate-900');
-    expect(render(false)).not.toContain('bg-slate-900');
+    expect(render(false, 'both')).toContain('bg-shade-900');
+    expect(render(false)).not.toContain('bg-shade-900');
   });
 });

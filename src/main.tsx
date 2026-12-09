@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import 'react-datepicker/dist/react-datepicker.css';
 import './index.css';
 import App from './App';
+import { ThemeProvider } from './ui/theme';
 
 // Recharts 2 still uses defaultProps, which React 18.3 warns about on every render.
 const originalError = console.error;
@@ -22,7 +23,9 @@ if (!rootElement) throw new Error('Could not find root element to mount to');
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>
     </QueryClientProvider>
   </React.StrictMode>,
 );

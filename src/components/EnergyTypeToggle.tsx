@@ -24,11 +24,11 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
   askGasUnit = false,
 }) => (
   <div className="flex flex-wrap items-center gap-3">
-    <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
+    <div className="bg-shade-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-shade-200">
       <button
         onClick={() => onEnergyTypeChange('electricity')}
         className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-          energyType === 'electricity' ? 'bg-pink-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+          energyType === 'electricity' ? 'bg-pink-600 text-white shadow-sm' : 'text-shade-500 hover:text-shade-800'
         }`}
       >
         Electricity
@@ -36,7 +36,7 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
       <button
         onClick={() => onEnergyTypeChange('gas')}
         className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-          energyType === 'gas' ? 'bg-orange-500 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+          energyType === 'gas' ? 'bg-orange-500 text-white shadow-sm' : 'text-shade-500 hover:text-shade-800'
         }`}
       >
         Gas
@@ -44,7 +44,7 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
       <button
         onClick={() => onEnergyTypeChange('both')}
         className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-          energyType === 'both' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+          energyType === 'both' ? 'bg-shade-900 text-shade-0 shadow-sm' : 'text-shade-500 hover:text-shade-800'
         }`}
         title="Gas and electricity together, a month at a time"
       >
@@ -53,12 +53,12 @@ const EnergyTypeToggle: React.FC<EnergyTypeToggleProps> = ({
     </div>
 
     {energyType === 'gas' && askGasUnit && (
-      <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+      <label className="flex items-center gap-2 text-xs font-semibold text-shade-500">
         Gas meter reports in
         <select
           value={gasUnit}
           onChange={e => onGasUnitChange(e.target.value as GasUnit)}
-          className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-orange-400"
+          className="bg-shade-0 border border-shade-200 rounded-lg px-2 py-1.5 text-shade-700 focus:outline-none focus:ring-2 focus:ring-orange-400"
           title="SMETS2 smart meters report gas in cubic metres; SMETS1 meters report kWh."
         >
           <option value="m3">m³ (SMETS2)</option>

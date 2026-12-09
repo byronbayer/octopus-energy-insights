@@ -3,7 +3,8 @@
 //
 //   pnpm build && pnpm screenshots
 //
-// Writes docs/screenshots/*.png, public/favicon-32.png and public/apple-touch-icon.png.
+// Writes docs/screenshots/*.png, public/favicon-32.png and public/apple-touch-icon.png. The README
+// shows the *-dark.png ones to readers whose device is set to dark.
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
@@ -62,6 +63,15 @@ const shotDownTo = async (page: Page, heading: string, name: string) => {
   await shot(page, name, Math.ceil(box.y + box.height + 24));
 };
 
+/** A signed-in demo page, as a device set to the given light or dark theme would show it. */
+const signedInPage = async (browser: Browser, colorScheme: 'light' | 'dark'): Promise<Page> => {
+  // The theme follows the device until someone chooses one, and each context starts with nothing saved.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, colorScheme });
+  const signIn = await context.request.post(`${BASE}/api/login`, { data: { username: DEMO_USERNAME, password: DEMO_PASSWORD } });
+  if (!signIn.ok()) throw new Error(`Couldn't sign in to the demo: ${signIn.status()}`);
+  return context.newPage();
+};
+
 const renderIcons = async (browser: Browser) => {
   const svg = readFileSync('public/favicon.svg', 'utf8');
   const render = async (markup: string, size: number, file: string) => {
@@ -87,12 +97,7 @@ const main = async () => {
   try {
     await renderIcons(browser);
 
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
-    const page = await context.newPage();
-
-    const signIn = await context.request.post(`${BASE}/api/login`, { data: { username: DEMO_USERNAME, password: DEMO_PASSWORD } });
-    if (!signIn.ok()) throw new Error(`Couldn't sign in to the demo: ${signIn.status()}`);
-
+    const page = await signedInPage(browser, 'light');
     await page.goto(BASE);
     await page.getByRole('button', { name: '30D', exact: true }).click();
     await settle(page);
@@ -123,6 +128,24 @@ const main = async () => {
     await page.waitForTimeout(300);
     // The heading and the form together.
     await shot(page.locator('form').locator('xpath=..'), 'settings.png');
+
+    // The README's top three again in the dark theme. Settings is dark in both, so it isn't repeated.
+    const dark = await signedInPage(browser, 'dark');
+    await dark.goto(BASE);
+    await dark.getByRole('button', { name: '30D', exact: true }).click();
+    await settle(dark);
+    await shotDownTo(dark, 'Consumption Profile', 'dashboard-dark.png');
+
+    await dark.getByRole('button', { name: 'Both', exact: true }).click();
+    await dark.getByRole('heading', { name: 'Monthly Spend' }).waitFor();
+    await settle(dark);
+    await shotDownTo(dark, 'Monthly Spend', 'both-dark.png');
+
+    await dark.getByRole('button', { name: 'Gas', exact: true }).click();
+    await dark.getByRole('button', { name: '30D', exact: true }).click();
+    await dark.getByRole('heading', { name: 'Consumption Profile' }).waitFor();
+    await settle(dark);
+    await shotDownTo(dark, 'Consumption Profile', 'gas-dark.png');
   } finally {
     await browser.close();
     server.close();

@@ -48,19 +48,19 @@ const MeterReadingsTable: React.FC<{ rows: MeterReadingRow[] }> = ({ rows }) => 
         <div>
           <div className="flex items-center space-x-2">
             <div className="w-1.5 h-6 bg-pink-600 rounded-full"></div>
-            <h2 className="text-2xl font-bold text-slate-900">Meter Readings</h2>
+            <h2 className="text-2xl font-bold text-shade-900">Meter Readings</h2>
           </div>
-          <p className="text-slate-500 text-sm mt-1 ml-3.5">
+          <p className="text-shade-500 text-sm mt-1 ml-3.5">
             Usage and spend are for the time since the reading before, standing charges included.
           </p>
         </div>
         <Pager page={page} totalPages={totalPages} onChange={setPage} />
       </div>
 
-      <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+      <div className="bg-shade-0 rounded-3xl shadow-sm border border-shade-100 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-slate-500 text-xs uppercase font-bold tracking-wider">
+            <thead className="bg-shade-50 text-shade-500 text-xs uppercase font-bold tracking-wider">
               <tr>
                 <th className="px-6 py-4">Date</th>
                 <th className="px-6 py-4 text-right">Reading (m³)</th>
@@ -71,19 +71,19 @@ const MeterReadingsTable: React.FC<{ rows: MeterReadingRow[] }> = ({ rows }) => 
                 <th className="px-6 py-4 text-right">Spend (£)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-shade-100">
               {visible.map(row => {
                 const notUsed = row.status === 'estimate' || row.status === 'rejected';
                 const since = row.since;
                 const days = since ? Math.round((Date.parse(row.readAt) - Date.parse(since.from)) / DAY_MS) : null;
                 // Grey rows keep their grey in every cell; the others use the usual table colours.
-                const text = notUsed ? '' : 'text-slate-700';
+                const text = notUsed ? '' : 'text-shade-700';
                 return (
                   <tr
                     key={`${row.readAt}-${row.source}-${row.value}`}
-                    className={`transition-colors ${notUsed ? 'text-slate-400' : 'hover:bg-slate-50/50'}`}
+                    className={`transition-colors ${notUsed ? 'text-shade-400' : 'hover:bg-shade-50/50'}`}
                   >
-                    <td className={`px-6 py-4 whitespace-nowrap font-medium ${notUsed ? '' : 'text-slate-900'}`}>
+                    <td className={`px-6 py-4 whitespace-nowrap font-medium ${notUsed ? '' : 'text-shade-900'}`}>
                       {date(row.readAt)}
                     </td>
                     <td className={`px-6 py-4 whitespace-nowrap text-right font-mono ${text}`}>
@@ -91,7 +91,7 @@ const MeterReadingsTable: React.FC<{ rows: MeterReadingRow[] }> = ({ rows }) => 
                     </td>
                     <td className="px-6 py-4">
                       <span className={text}>{sourceLabel(row.source)}</span>
-                      {row.status !== 'used' && <span className="block text-xs text-slate-400">{NOTES[row.status]}</span>}
+                      {row.status !== 'used' && <span className="block text-xs text-shade-400">{NOTES[row.status]}</span>}
                     </td>
                     <td className={`px-6 py-4 whitespace-nowrap text-right font-mono ${text}`}>{days ?? '—'}</td>
                     <td className={`px-6 py-4 whitespace-nowrap text-right font-mono ${text}`}>
@@ -100,7 +100,7 @@ const MeterReadingsTable: React.FC<{ rows: MeterReadingRow[] }> = ({ rows }) => 
                     <td className={`px-6 py-4 whitespace-nowrap text-right font-mono ${text}`}>
                       {since ? number(since.kwh, 0) : '—'}
                     </td>
-                    <td className={`px-6 py-4 whitespace-nowrap text-right font-mono font-semibold ${notUsed ? '' : 'text-slate-900'}`}>
+                    <td className={`px-6 py-4 whitespace-nowrap text-right font-mono font-semibold ${notUsed ? '' : 'text-shade-900'}`}>
                       {since ? `£${number(since.spend / 100, 2)}` : '—'}
                     </td>
                   </tr>

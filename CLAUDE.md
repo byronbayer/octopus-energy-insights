@@ -23,3 +23,5 @@ run `pnpm build && pnpm screenshots`.
 - Run tests with `pnpm test` (optionally with a path), not `npx vitest`: `scripts/vitest.mjs` works around
   a Windows drive-letter casing bug.
 - Write prose (README, comments, UI text) in plain UK English, and explain why as well as what.
+- The dashboard has light and dark themes. Use `shade-*` for greys there, not `slate-*` or `white`, and give
+  pale accent colours a `dark:` partner. "Light and dark" in the README's "How the code works" says why.
