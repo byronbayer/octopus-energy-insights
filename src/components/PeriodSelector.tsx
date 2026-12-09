@@ -12,9 +12,11 @@ interface PeriodSelectorProps {
   heading: React.ReactNode;
   /** Shown before the timeframe tabs. */
   controls?: React.ReactNode;
+  /** The tabs to offer, in this order. All of them unless given. */
+  tabs?: Tab[];
 }
 
-type Tab = PresetTimeFrame | 'month' | 'range';
+export type Tab = PresetTimeFrame | 'month' | 'range';
 
 const TABS: Tab[] = ['24h', '7d', '30d', '90d', '12m', 'month', 'range'];
 
@@ -69,7 +71,7 @@ const NavButton: React.FC<{
   </button>
 );
 
-const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy, heading, controls }) => {
+const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy, heading, controls, tabs = TABS }) => {
   const [customMode, setCustomMode] = useState<'month' | 'range'>('month');
   const [selectedMonth, setSelectedMonth] = useState<Date | null>(() => new Date());
   const [startDate, setStartDate] = useState<Date | null>(() => monthBounds(new Date()).start);
@@ -157,7 +159,7 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ period, onChange, busy,
               />
             )}
             <div className="bg-slate-200/50 p-1.5 rounded-2xl flex items-center space-x-1 border border-slate-200">
-              {TABS.map(tab => (
+              {tabs.map(tab => (
                 <button
                   key={tab}
                   onClick={() => handleTab(tab)}

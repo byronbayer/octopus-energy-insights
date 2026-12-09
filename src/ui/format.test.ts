@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeChange, describePeriod, describeRateChange, formatGbp, shortRange } from './format';
+import { describeChange, describeMonths, describePeriod, describeRateChange, formatGbp, shortRange } from './format';
 
 describe('describePeriod', () => {
   it('is just the label for a latest preset with no data range', () => {
@@ -99,5 +99,19 @@ describe('shortRange', () => {
     expect(shortRange(range(new Date(2025, 11, 1), new Date(2026, 0, 31, 23, 59, 59, 999)))).toBe(
       '1 Dec 2025 – 31 Jan 2026',
     );
+  });
+});
+
+describe('describeMonths', () => {
+  const year = { from: new Date(2026, 0, 1).toISOString(), to: new Date(2027, 0, 1).toISOString() };
+
+  it('names the first and last month of a 12 month window, not the midnight it ends on', () => {
+    expect(describeMonths({ kind: 'latest', timeframe: '12m' }, year)).toBe('Latest 12 months (Jan 2026 to Dec 2026)');
+    expect(describeMonths({ kind: 'latest', timeframe: '12m', offset: 1 }, null)).toBe('12 months, 1 period back');
+  });
+
+  it('describes a month or a range as usual', () => {
+    const november = { kind: 'range', from: new Date(2026, 10, 1).toISOString(), to: new Date(2026, 10, 30, 23, 59, 59, 999).toISOString() } as const;
+    expect(describeMonths(november, year)).toBe('November 2026');
   });
 });

@@ -246,6 +246,11 @@ API keys aren't environment variables. You enter them in the app, which stores t
   - **The table** lists the meter readings instead of daily or weekly totals, newest first: the date, the number on the meter, where the reading came from, and, for each reading used, the days, m³, kWh and spend (standing charges included) since the reading before. Octopus's estimates and rejected readings are listed in grey, so the list matches your Octopus account, but they aren't used.
   - A period in which the meter also sent half-hourly readings is shown by time as usual, as those have a real pattern to show.
 - **Export meters** (for example, solar export) are left out of the usage totals.
+- **Both** shows gas and electricity together, a calendar month at a time (in UK time). Each fuel is priced exactly as on its own dashboard, standing charges included, then its spend and kWh are added up for each month, so a month's figures there match that month viewed on the fuel's own dashboard. Gas from meter readings counts each month's share of the gaps between readings, as in the totals above. Because it works in whole months, it offers only **12M**, **Month** and **Range**. **12M** is the 12 calendar months up to and including the month of the newest reading of either fuel, so both fuels share the same months even when one of them stops earlier; the arrows step back 12 months at a time. A month in progress shows its days so far.
+  - **The totals** are the spend of both fuels and the kWh of both, each fuel's spend and its share, and a monthly average: the spend divided by the months that have readings of either fuel.
+  - **The chart** stacks each month's electricity and gas spend. **The table** lists each month's kWh and spend for each fuel and the month's total, with a dash for a fuel that has no readings that month.
+
+![Both: each month's electricity and gas spend stacked in one bar, over 12 months](docs/screenshots/both.png)
 
 ![The Daily Totals table: usage, car charging, average unit rate and cost per day, a week per page](docs/screenshots/readings.png)
 
@@ -312,6 +317,7 @@ server/
   auth.ts       Sign-in, session cookie and login rate limit
   sync.ts       Downloads the account, readings and rates from Octopus, and car charging from myenergi
   energy.ts     Builds the dashboard data (priced slots, grouping, comparisons, charging sessions)
+  combined.ts   Builds the "Both" view from energy.ts: each fuel's spend and kWh per calendar month
   store.ts      Typed database access; db.ts holds the schema, migrations and backup
   secrets.ts    Encryption of API keys in the database
   backup.ts     The backup command

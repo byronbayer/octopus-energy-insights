@@ -260,3 +260,36 @@ export interface ChartData {
   /** Car charging covered by a subscription, so not in `cost`. Absent when there was none. */
   includedKwh?: number;
 }
+
+/** One fuel's usage and spend over some time. */
+export interface FuelTotals {
+  kwh: number;
+  /** Pence: unit-rate cost plus standing charges. */
+  spend: number;
+  /** Pence: the part of `spend` that is standing charges. Absent when there was none. */
+  standingCharge?: number;
+}
+
+/** One calendar month of gas and electricity together. A fuel with no readings that month is absent. */
+export interface CombinedMonth {
+  /** ISO timestamps of the start of the month and of the next, in local time. */
+  startAt: string;
+  endAt: string;
+  electricity?: FuelTotals;
+  gas?: FuelTotals;
+}
+
+/** Gas and electricity side by side, a month at a time. */
+export interface CombinedData {
+  /** The whole months shown. */
+  range: TimeRange;
+  /** Oldest first, one for every month in `range`, including months with no readings. */
+  months: CombinedMonth[];
+  /** The whole period, per fuel. A fuel with no readings in it is absent. */
+  totals: { electricity?: FuelTotals; gas?: FuelTotals };
+  /** The fuels the account has import meters for. */
+  fuels: EnergyType[];
+  /** Some gas usage comes from meter readings, shared evenly between them. Absent otherwise. */
+  gasFromMeterReads?: true;
+  warnings: string[];
+}

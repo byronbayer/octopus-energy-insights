@@ -86,6 +86,7 @@ describe('sign in', () => {
       ['GET', '/api/status'],
       ['GET', '/api/account'],
       ['GET', '/api/energy?type=electricity&period=24h'],
+      ['GET', '/api/combined?period=12m&gasUnit=m3'],
       ['PUT', '/api/settings'],
       ['POST', '/api/sync'],
       ['POST', '/api/insights'],
@@ -515,6 +516,20 @@ describe('account and energy', () => {
     expect(data.summary.totalKwh).toBe(24);
     expect(data.comparisons).toEqual({ previous: null, lastYear: null });
     expect((await get(app, '/api/energy?type=electricity&period=90d', cookie)).status).toBe(200);
+  });
+
+  it('returns gas and electricity a month at a time for the combined view', async () => {
+    const { app, cookie } = await synced();
+    const response = await get(app, '/api/combined?period=12m&gasUnit=m3', cookie);
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as { fuels: string[]; months: Array<{ electricity?: { kwh: number; spend: number } }> };
+    expect(data.fuels).toEqual(['electricity']);
+    expect(data.months).toHaveLength(12);
+    expect(data.months[11].electricity).toEqual({ kwh: 24, spend: 480 });
+
+    const range = await get(app, '/api/combined?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&gasUnit=m3', cookie);
+    expect(((await range.json()) as { months: unknown[] }).months).toHaveLength(1);
+    expect((await get(app, '/api/combined?period=12m&gasUnit=litres', cookie)).status).toBe(400);
   });
 
   it('accepts an offset to step a preset back, and finds no readings before the first sync', async () => {

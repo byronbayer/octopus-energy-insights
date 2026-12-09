@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getAccount, getEnergy, getInsights, getSession, getStatus } from '../api/client';
+import { getAccount, getCombined, getEnergy, getInsights, getSession, getStatus } from '../api/client';
 import type { EnergyData, EnergyType, GasUnit, PeriodSpec } from '../domain/types';
 
 const MINUTE = 60 * 1000;
@@ -54,11 +54,28 @@ export const useEnergyData = (
   type: EnergyType,
   period: PeriodSpec,
   gasUnit: GasUnit,
+  enabled = true,
 ) =>
   useQuery({
     queryKey: energyQueryKey(accountNumber, syncedAt, type, period, gasUnit),
     queryFn: ({ signal }) => getEnergy(type, period, gasUnit, signal),
-    enabled: Boolean(accountNumber),
+    enabled: enabled && Boolean(accountNumber),
+    staleTime: 5 * MINUTE,
+    retry: 1,
+  });
+
+/** Gas and electricity a month at a time, fetched again after each sync like the energy data. */
+export const useCombinedData = (
+  accountNumber: string | undefined,
+  syncedAt: string | null,
+  period: PeriodSpec,
+  gasUnit: GasUnit,
+  enabled: boolean,
+) =>
+  useQuery({
+    queryKey: ['combined', accountNumber, syncedAt, periodKey(period), gasUnit] as const,
+    queryFn: ({ signal }) => getCombined(period, gasUnit, signal),
+    enabled: enabled && Boolean(accountNumber),
     staleTime: 5 * MINUTE,
     retry: 1,
   });
