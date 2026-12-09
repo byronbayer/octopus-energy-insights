@@ -55,6 +55,13 @@ const settle = async (page: Page) => {
   await page.waitForTimeout(1500);
 };
 
+/** Screenshots the page from the top down to the bottom of the chart card under `heading`. */
+const shotDownTo = async (page: Page, heading: string, name: string) => {
+  const card = page.getByRole('heading', { name: heading }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]');
+  const box = (await card.boundingBox())!;
+  await shot(page, name, Math.ceil(box.y + box.height + 24));
+};
+
 const renderIcons = async (browser: Browser) => {
   const svg = readFileSync('public/favicon.svg', 'utf8');
   const render = async (markup: string, size: number, file: string) => {
@@ -89,9 +96,7 @@ const main = async () => {
     await page.goto(BASE);
     await page.getByRole('button', { name: '30D', exact: true }).click();
     await settle(page);
-    const chart = page.getByRole('heading', { name: 'Consumption Profile' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]');
-    const chartBox = (await chart.boundingBox())!;
-    await shot(page, 'dashboard.png', Math.ceil(chartBox.y + chartBox.height + 24));
+    await shotDownTo(page, 'Consumption Profile', 'dashboard.png');
 
     await shot(page.getByText('Optimization Checklist').locator('xpath=../..'), 'insights.png');
     // These sections have their own space above, so no margin there (it would catch the card above).
@@ -105,7 +110,13 @@ const main = async () => {
     await page.getByRole('button', { name: 'Both', exact: true }).click();
     await page.getByRole('heading', { name: 'Monthly Spend' }).waitFor();
     await settle(page);
-    await shot(page.getByRole('heading', { name: 'Monthly Spend' }).locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]'), 'both.png');
+    await shotDownTo(page, 'Monthly Spend', 'both.png');
+
+    await page.getByRole('button', { name: 'Gas', exact: true }).click();
+    await page.getByRole('button', { name: '30D', exact: true }).click();
+    await page.getByRole('heading', { name: 'Consumption Profile' }).waitFor();
+    await settle(page);
+    await shotDownTo(page, 'Consumption Profile', 'gas.png');
 
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByText('Car charging').first().waitFor();
